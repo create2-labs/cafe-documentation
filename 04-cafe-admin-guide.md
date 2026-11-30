@@ -6,9 +6,12 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
 
 ## Document Versioning
 
+- v0.16.0
+  - Date: November 26th, 2026
+  - Comments: The wallet scanner (image `oleglod/cafe-scanner-onchain`) scans any address on the chains named in each request. It no longer reads history, so it makes no use of `moralis_chain_name`. Local-cluster guidance no longer names provider or challenge secrets.
 - v0.15.0
   - Date: October 12th, 2026
-  - Comments: `cafe-indexer-gateway` is the only Moralis and Etherscan caller. Secrets and ceilings live on one replica of `oleglod/cafe-indexer-gateway`. `ETHERSCAN_API_KEY` stays empty. The chain file is that service's catalogue. Readiness `GET /api/indexer-gateway/health` enters `platform_up`. See [ADR_20261007](https://github.com/create2-labs/cafe-adr/blob/main/ADR_20261007_onchain_indexer_service.md).
+  - Comments: `cafe-indexer-gateway` is the only Moralis and Etherscan caller. The chain file is that service's catalogue. Readiness `GET /api/indexer-gateway/health` enters `platform_up`. See [ADR_20261007](https://github.com/create2-labs/cafe-adr/blob/main/ADR_20261007_onchain_indexer_service.md).
 - v0.14.0
   - Date: October 2nd, 2026
   - Comments: The chain list is one file, mounted on Discovery, Persistence, the wallet scanner, and the TLS scanner. `cafe-scanner-wallet/config.yaml` is the scanner default outside that stack.
@@ -231,7 +234,7 @@ The running stack has one chain file. Compose and Helm mount it read-only at `/a
 
 `cafe-scanner-wallet/config.yaml` is the scanner repository default, for a run outside Compose and Helm. A deployed stack does not read it. Editing that file leaves the running chain list unchanged.
 
-`name` and `chain_id` are the inventory those services share. Discovery also reads `rpc` for `GET /discovery/v1/rpcs`. Persistence uses `name` and `chain_id` when it exports a wallet observation. The wallet scanner reads `rpc` and `supports_eip7702`. `cafe-indexer-gateway` uses the same file as its catalogue: every history request is checked there first, and an absent `chain_id` is `unsupported_chain` with no provider call. `moralis_chain_name` is required only after that check, and only when Moralis is the selected provider. A known chain without that alias is a configuration error. Etherscan does not use the alias. Discovery and Persistence ignore `moralis_chain_name` and `supports_eip7702`. The TLS scanner loads the same file at startup and stops if the file cannot be parsed; it does not scan these chains.
+`name` and `chain_id` are the inventory those services share. Discovery also reads `rpc` for `GET /discovery/v1/rpcs`. Discovery sends the `chain_id` of every configured chain in each address scan request, and the wallet scanner reads exactly those chains; a requested chain without an `rpc` entry in the scanner file is reported as unobserved. Persistence uses `name` and `chain_id` when it exports a wallet observation. The wallet scanner reads `rpc` and `supports_eip7702`. `cafe-indexer-gateway` uses the same file as its catalogue: every history request is checked there first, and an absent `chain_id` is `unsupported_chain` with no provider call. `moralis_chain_name` is required only after that check, and only when Moralis is the selected provider. A known chain without that alias is a configuration error. Etherscan does not use the alias. Discovery and Persistence ignore `moralis_chain_name` and `supports_eip7702`. The TLS scanner loads the same file at startup and stops if the file cannot be parsed; it does not scan these chains.
 
 A change to `name`, `chain_id`, or `rpc` is visible only after Discovery, Persistence, and `cafe-scanner-wallet` restart. A change to `moralis_chain_name` needs a restart of `cafe-indexer-gateway`. A change to `supports_eip7702` needs a restart of `cafe-scanner-wallet`. To give the wallet scanner a different chain list, such as a local chain, replace that service's mount and leave the shared file unchanged. The gateway keeps the shared catalogue.
 
@@ -279,17 +282,7 @@ helm upgrade --install cafe-platform charts/cafe-platform \
   -f charts/cafe-platform/values.yaml \
   -f charts/cafe-platform/values-minikube.yaml
 
-kubectl -n "$NS" create secret generic cafe-platform-secrets \
-  --from-literal=JWT_SECRET=dev-not-secret \
-  --from-literal=POSTGRES_PASSWORD=cafe \
-  --from-literal=CAFE_PERSISTENCE_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=DISCOVERY_INTERNAL_AUTHZ_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=CAFE_SESSION_JWT_VALIDATION_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=CAFE_SCAN_AUTHORIZATION_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=MORALIS_API_KEY= \
-  --from-literal=TURNSTILE_SECRET_KEY= \
-  --from-literal=TURNSTILE_SITE_KEY= \
-  --dry-run=client -o yaml | kubectl apply -f -
+# Create the platform secret as described in cafe-expresso docs/k8s.md
 
 # Edge for browser + /api (leave running)
 kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8080:80
