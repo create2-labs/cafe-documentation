@@ -4,6 +4,9 @@ This guide is the canonical integration reference for the CAFE API v1 rollout. I
 
 ## Document Versioning
 
+- v0.24.0
+  - Date: November 26th, 2026
+  - Comments: The wallet scanner (image `oleglod/cafe-scanner-onchain`) no longer reads history or recovers public keys; `cmd/cli/publickey` is gone and nothing publishes the page subject today. Local-run guidance no longer names provider secrets.
 - v0.23.0
   - Date: October 12th, 2026
   - Comments: Wallet history pages are requested on `cafe.indexer.gateway.transactions.page.v1`. `GET /discovery/v1/onchainscanner` returns only `scanner_available`. Edge readiness is `GET /api/indexer-gateway/health`. There is no `GET /provider`. See [ADR_20261007](https://github.com/create2-labs/cafe-adr/blob/main/ADR_20261007_onchain_indexer_service.md).
@@ -116,7 +119,7 @@ docker compose -f docker-compose.dev.yml -f overrides/scanner-wallet-localtests.
   up -d --no-deps --no-build --force-recreate cafe-scanner-wallet
 ```
 
-`--no-build` keeps the image already running. The override replaces the scanner mount only. `cafe-indexer-gateway` keeps the shared chain file as its catalogue. A `chain_id` that exists only on the scanner override is `unsupported_chain` for history pages. Confirm the mount and the load from the host:
+`--no-build` keeps the image already running. The override replaces the scanner mount only. The scanner reads only the chains named in each scan request, and Discovery names the chains of its own chain list. A requested chain that has no RPC entry in the scanner file is reported as unobserved, and a chain that only the override lists is never read unless Discovery requests it. `cafe-indexer-gateway` keeps the shared chain file as its catalogue. Confirm the mount and the load from the host:
 
 ```bash
 docker inspect cafe-scanner-wallet-dev \
@@ -164,22 +167,10 @@ helm upgrade --install cafe-platform charts/cafe-platform \
   -f charts/cafe-platform/values.yaml \
   -f charts/cafe-platform/values-minikube.yaml
 
-kubectl -n "$NS" create secret generic cafe-platform-secrets \
-  --from-literal=JWT_SECRET=dev-not-secret \
-  --from-literal=POSTGRES_PASSWORD=cafe \
-  --from-literal=CAFE_PERSISTENCE_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=DISCOVERY_INTERNAL_AUTHZ_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=CAFE_SESSION_JWT_VALIDATION_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=CAFE_SCAN_AUTHORIZATION_SERVICE_TOKEN=dev-cafe-auth06-shared-internal-token \
-  --from-literal=MORALIS_API_KEY= \
-  --from-literal=TURNSTILE_SECRET_KEY= \
-  --from-literal=TURNSTILE_SITE_KEY= \
-  --dry-run=client -o yaml | kubectl apply -f -
+# Create the platform secret as described in cafe-expresso docs/k8s.md
 
 ./scripts/smoke/smoke-minikube.sh   # optional full smoke
 ```
-
-Empty `TURNSTILE_*` is valid in dev: the UI uses Cloudflare always-pass keys (`XXXX.DUMMY.TOKEN.XXXX`); Discovery accepts any non-empty token when the secret key is empty. Scripts may send `"turnstile_token":"dev-pass"`.
 
 ## Base URLs
 
@@ -280,19 +271,17 @@ Technical endpoints such as `GET /health`, `GET /metrics`, and internal `/intern
 
 ### On-chain history and indexer readiness
 
-`cafe-indexer-gateway` is the only caller of Moralis or Etherscan. The wallet scanner keeps `searchHistory` and reads one page at a time over NATS. One provider is selected. That name is not a field of the page contract, of `GET /discovery/v1/onchainscanner`, or of any screen.
+`cafe-indexer-gateway` is the only caller of Moralis or Etherscan. It serves one page at a time over NATS. The wallet scanner no longer reads history (the history phase and the public-key recovery were removed), so no process publishes the page subject today. One provider is selected. That name is not a field of the page contract, of `GET /discovery/v1/onchainscanner`, or of any screen.
 
 | Concern | Contract |
 | --- | --- |
 | Subject | `cafe.indexer.gateway.transactions.page.v1` |
-| Request publisher | Wallet scanner, including `cmd/cli/publickey`. It does not subscribe to this subject. |
+| Request publisher | None today. A requester publishes and does not subscribe to this subject. |
 | Subscriber | Gateway, queue group `cafe-indexer-gateway`. It does not publish a request. |
 | Reply | The request reply inbox. It must be non-empty. The gateway publishes only there. |
 | Missing inbox | Rejected before decode and before any provider call. No publication and no error envelope. |
 | Edge | `GET /api/indexer-gateway/health` rewrites to gateway `GET /health`. This is not `/api/health`. There is no `GET /provider`. |
 | Discovery | `GET /discovery/v1/onchainscanner` returns only `scanner_available`. No `onchain_indexer` and no provider name. |
-
-There is no NATS ACL. The subject and the gateway's internal ports stay inside the stack. Only `/health` is reached through the edge. Scans started from the API go through Discovery, which checks credentials. `cmd/cli/publickey` publishes on this bus directly and does not go through Discovery. Request validation and the limiter are not authentication. A process already on the bus can consume provider quota if it supplies a reply inbox, and only within 32 concurrent handlers. Without that inbox the provider is not called. Etherscan ceilings are not fields of any endpoint.
 
 ```bash
 curl -fsS "${EDGE_BASE}/api/indexer-gateway/health"

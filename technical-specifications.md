@@ -69,10 +69,12 @@ Non-goals for this document: line-by-line OpenAPI field lists (see per-repo `ope
 | `cafe-persistence` | Scan and policy persistence |
 | `cafe-crypto-policy-mgt` | CPM API, policy domain, immutability guards |
 | `cafe-frontend` | User interface |
-| `cafe-deploy` | Compose, Ansible, smoke scripts, runbooks; Cloudflare Tunnel prod-tunnel edge |
+| `cafe-deploy` | Compose, Ansible, smoke scripts, runbooks |
 | `cafe-documentation` | Product and integration docs (this directory) |
 | `cafe-crypto-backend` | PQC cryptographic tooling |
-| `cafe-scanner-wallet`, `cafe-scanner-tls` | Scanner implementations. The TLS scanner still publishes presence with local `ScannerPresenceMessage`. |
+| `cafe-scanner-wallet` | Address scanner (image `oleglod/cafe-scanner-onchain`). `wallet` is the inherited name of the scan kind, the subjects, the routes, and the repository. |
+| `cafe-scanner-tls` | TLS scanner. It still publishes presence with local `ScannerPresenceMessage`. |
+| `cafe-scanner-enrichment` | Scaffolding only: no enrichment is produced yet. |
 | `cafe-indexer-gateway` | Only caller of Moralis and Etherscan. Image `oleglod/cafe-indexer-gateway`. Readiness is `GET /health`. |
 | `cafe-edge` | PQC-capable reverse proxy images |
 | `cafe-contracts` | Shared observation and event schemas |
@@ -123,7 +125,7 @@ See [docs/architecture/cpm-v1-flow.md](./docs/architecture/cpm-v1-flow.md) and [
 
 ### On-chain indexer gateway
 
-`cafe-indexer-gateway` is the only process that calls Moralis or Etherscan. `searchHistory` stays in `cafe-scanner-wallet`. The gateway selects one provider at startup: `etherscan`, `moralis`, or `none`. It does not fail over or mix providers. It does not publish scanner presence. Readiness is `GET /health`: `UP` only when NATS is ready for the current connection generation. The selected name is the startup log and a single `indexer_gateway_provider_info` series set to 1. It is not a field of `/health`, of presence, of the page contract, or of a screen. The TLS scanner still publishes presence with its local `ScannerPresenceMessage`.
+`cafe-indexer-gateway` is the only process that calls Moralis or Etherscan. The wallet scanner no longer reads transaction history or recovers public keys, so no process publishes the page subject today. The gateway selects one provider at startup: `etherscan`, `moralis`, or `none`. It does not fail over or mix providers. It does not publish scanner presence. Readiness is `GET /health`: `UP` only when NATS is ready for the current connection generation. The selected name is the startup log and a single `indexer_gateway_provider_info` series set to 1. It is not a field of `/health`, of presence, of the page contract, or of a screen. The TLS scanner still publishes presence with its local `ScannerPresenceMessage`.
 
 The chain file mounted on the gateway is the catalogue. Every page request is checked against it first. An unknown `chain_id` is `unsupported_chain` and the provider is not called. `moralis_chain_name` is required only after that check, and only when Moralis is selected. A known chain without that alias is a configuration error. Etherscan does not use the alias.
 
@@ -131,9 +133,7 @@ The stack runs one replica. The daily counter is in memory and best-effort: it r
 
 `GET /api/indexer-gateway/health` rewrites to `GET /health` and enters `platform_up`. A provider quota, an HTTP failure, or provider `none` does not fail the probe. A failed blackbox probe fails `platform_up`, so `/platform/status` becomes `DOWN`. That page stays one `UP` or `DOWN`. There is no Grafana row and no screen for the provider name. `indexer_gateway_no_provider_total` counts `no_provider` replies.
 
-The page subject is `cafe.indexer.gateway.transactions.page.v1`, queue group `cafe-indexer-gateway`. The wallet scanner, including `cmd/cli/publickey`, publishes the request and does not subscribe. The reply inbox is required. A message without one is dropped before decode and before any provider call: no publication and no error envelope. The gateway publishes only on that inbox. Only `/health` is reached through the edge. There is no `GET /provider`.
-
-API-started scans go through Discovery. `cmd/cli/publickey` publishes on the internal bus directly. Without a reply inbox the provider is not called.
+The page subject is `cafe.indexer.gateway.transactions.page.v1`, queue group `cafe-indexer-gateway`. A requester publishes the request and does not subscribe. The reply inbox is required. A message without one is dropped before decode and before any provider call: no publication and no error envelope. The gateway publishes only on that inbox. Only `/health` is reached through the edge. There is no `GET /provider`.
 
 `GET /discovery/v1/onchainscanner` returns only `scanner_available`. It does not return `onchain_indexer` or a provider name. Networks does not show the provider or a gateway presence.
 
@@ -179,6 +179,21 @@ Full route tables: [03-cafe-developer-guide.md](./03-cafe-developer-guide.md) an
 Scan execution and row writes are not Discovery binaries. `cafe-scanner-wallet` (`cmd/scanner-wallet`) and `cafe-scanner-tls` (`cmd/scanner-tls`) perform the scans. `cafe-persistence` (`cmd/persistence`) is the single writer of `scan.started`, `scan.completed`, and `scan.failed`, and it serves `internal/cp/v1`.
 
 The wallet scanner must gate EIP-7702 designator parsing with an explicit per-chain capability. Missing or unknown capability is disabled; the 23-byte pattern cannot enable the interpretation by itself. The common inventory, official evidence, configuration ownership, parsing rules, and minimum test matrix are defined in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md).
+
+### Address scan and qualification (merged state)
+
+The scan kind keeps the inherited name `wallet`; it now scans any address. Discovery publishes the request on `scan.requested.wallet` with `chain_ids`, the chain identifiers of its chain list. `cafe-scanner-wallet` reads every chain named in the request and publishes one `observation/address/v1` result (`cafe-contracts`):
+
+| Field | Meaning |
+| --- | --- |
+| `account_type` | `eoa`, `contract`, or `blank` (no observed chain shows code or activity) |
+| per-chain qualification | The observed chains, and the chains left unobserved |
+| related addresses | EIP-7702 delegation targets (role `delegation_target`) |
+| anomalies, key facts | Key facts only for an `eoa` |
+
+A result lists at least one observed chain, or the scan fails. `cafe-persistence` stores `account_type` and the qualification in `scan_results`, the related addresses in `scan_related_addresses`, and creates the `scan_enrichments` table. It publishes `cafe.discovery.wallet.observed` only for an `eoa`. The enrichment routes of the internal persistence contract are documented in its OpenAPI file but are not served yet.
+
+Target, not current: Discovery does not yet expose `account_type` or the per-chain qualification in its public v1 API, CPM does not yet refuse an address that is not an `eoa`, the frontend does not show the qualification, and enrichments (history, deployer) are not produced. These steps are in `ADR_20261023_scanner_onchain` (`cafe-adr`).
 
 ### Scan persistence model (target)
 
@@ -362,15 +377,8 @@ When `POST /api/cpm/v1/policies/decisions/explore` returns HTTP **200** with emp
 
 ## Infrastructure and deployment
 
-- **`cafe-deploy`:** Docker Compose stacks, Ansible, nginx templates, smoke scripts. One `oleglod/cafe-indexer-gateway` replica. `ETHERSCAN_API_KEY` stays empty. Moralis and Etherscan secrets and ceilings are on that service only.
-- **Public edge modes (Compose):**
-
-| Mode | Entrypoint | Edge | Notes |
-| --- | --- | --- | --- |
-| Classic prod / staging | `docker-compose.prod.yml` / `.staging.yml` | NGINX TLS on host `80`/`443` | Public VM / floating IP |
-| **Cloudflare Tunnel (home)** | `docker-compose.prod-tunnel.yml` | NGINX plain HTTP on `127.0.0.1:8080` (`NGINX_EDGE_MODE=tunnel`) | No inbound ports; Cloudflare terminates HTTPS; `cloudflared` on the host |
-
-Shared UI + `/api/*` locations live in `templates/nginx/cafe-locations.inc.template`. Publishing only `cafe-frontend` is insufficient (SPA still needs the edge for APIs). Operator docs: [cafe-deploy README — Cloudflare Tunnel](https://github.com/create2-labs/cafe-deploy/blob/main/README.md#cloudflare-tunnel-home--no-inbound-ports), [CAFE_selfhosted.md](https://github.com/create2-labs/cafe-deploy/blob/main/docs/CAFE_selfhosted.md). Admin day-2: [04-cafe-admin-guide.md](./04-cafe-admin-guide.md#cloudflare-tunnel-home-hosting).
+- **`cafe-deploy`:** Docker Compose stacks, Ansible, nginx templates, smoke scripts. One `oleglod/cafe-indexer-gateway` replica.
+- **Public edge:** the edge modes and their operation are documented in `cafe-deploy`.
 
 - **Immutability smoke suite** (orchestrated by `scripts/tests-scans.sh`):
 
@@ -424,7 +432,7 @@ sequenceDiagram
 
 Events must not upsert by `(user_id, address)` in a way that replaces `scan_id`.
 
-Wallet history pages use a separate subject, `cafe.indexer.gateway.transactions.page.v1`. The scanner publishes; the gateway replies on the request inbox. That subject is not part of the scan lifecycle above.
+Wallet history pages use a separate subject, `cafe.indexer.gateway.transactions.page.v1`. A requester publishes; the gateway replies on the request inbox. No scanner publishes it today. That subject is not part of the scan lifecycle above.
 
 ---
 
@@ -469,7 +477,6 @@ cd cafe-deploy/scripts
 | Term | Definition |
 | --- | --- |
 | **Edge** | Reverse proxy exposing unified `/api/*` paths |
-| **Cloudflare Tunnel** | Outbound `cloudflared` path so home Compose can publish HTTPS without inbound 80/443 (`prod-tunnel` HTTP origin) |
 | **IMM** | Scan immutability implementation milestone (IMM-1 … IMM-12) |
 | **NATS** | Message bus for scan lifecycle events and for `cafe.indexer.gateway.transactions.page.v1` |
 | **indexer gateway** | Sole Moralis/Etherscan caller. Readiness is `GET /health`. It does not publish presence. |
