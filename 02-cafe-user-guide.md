@@ -231,7 +231,7 @@ Clicking on a scan result shows detailed information:
 - **Risk Score** — Numerical risk assessment (0.0 to 1.0)
 - **Networks** — Chains where the address has activity
 - **EIP-7702 delegations** — For each chain, the delegation target address
-- **CBOM** — Cryptographic Bill of Materials in CycloneDX format
+- **CBOM** — Cryptographic Bill of Materials in CycloneDX format. *View CBOM* is offered for a completed scan of an EOA only; a contract or blank address has no CBOM, so neither the scan detail nor the scan list offers it. If the CBOM cannot be found, the message "CBOM is not available for this scan." appears beside the button.
 
 ## TLS Endpoint Scanning
 

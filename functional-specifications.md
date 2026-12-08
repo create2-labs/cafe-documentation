@@ -235,7 +235,7 @@ An empty delegation collection means that no valid designator was found on respo
 - **Filter by chain:** `?address=…&chain_id=N` ( `chain_id` alone → `400` ).
 - **Latest completed:** `?address=…&latest=true` returns ≤1 item — newest **`completed`** only (**W2** helper for CPM/UI). Do not use `limit=1` alone as a substitute.
 - **Detail:** `GET /api/discovery/v1/wallets/scans/{scan_id}` — full DTO including **`result`** when terminal.
-- **CBOM:** `GET /api/discovery/v1/wallets/scans/{scan_id}/cbom` — generated on demand from that scan row (**W6**).
+- **CBOM:** `GET /api/discovery/v1/wallets/scans/{scan_id}/cbom` — generated on demand from that scan row (**W6**). Only a completed `eoa` scan has a CBOM; a `contract` or `blank` address carries no assessed key, so the route answers `404` for it, as for a scan that is not completed.
 
 #### Update
 
@@ -342,7 +342,7 @@ Rules **W1–W8** apply to **wallet** targets with CPM `binding=discovery`:
 | **W3** | Delete scan only after policies removed | `409 SCAN_REFERENCED_BY_POLICY` | User deletes policies first |
 | **W4** | Delete policy does not delete scans | Unchanged | `DELETE …/policies?id=` only (JWT; NB1) |
 | **W5** | History per address | `GET …/wallets/scans?address=` | Read-only correlation |
-| **W6** | CBOM per scan execution | `GET …/wallets/scans/{scan_id}/cbom` | No CBOM storage |
+| **W6** | CBOM per scan execution | `GET …/wallets/scans/{scan_id}/cbom` | No CBOM storage; `eoa` only (`404` for `contract`, `blank`) |
 | **W8** | Rescan blocked only while in progress | `409 SCAN_IN_PROGRESS` if `requested`/`started` | Independent of W2 |
 
 **Retired:** **W1b** orphan draft / rebind; product **W7** “newest row must be completed” as a separate explore gate — ADR_20260824 / RD-P6 keep **W2 only** (`latest=true` completed). Full IMM doc amend → RD-P14.
