@@ -4,7 +4,7 @@ This document is the common CAFE reference for interpreting EIP-7702 delegation 
 
 Last verified: **September 30th, 2026**.
 
-> **Delivery status:** `delegations` is part of the wallet scan result. Each entry is a chain id and a delegation target address. The eight CAFE chains set `supports_eip7702: true` in the Compose source and in the Helm copy. An absent or unknown capability stays disabled. The normative behavior is described in [`cafe-scanner-wallet/ScanEIP7702.md`](https://github.com/create2-labs/cafe-scanner-wallet/blob/main/ScanEIP7702.md).
+> **Delivery status:** A delegation target is part of the wallet scan result as a related address with the role `delegation_target`, never qualified or scanned. The eight CAFE chains set `supports_eip7702: true` in the Compose source and in the Helm copy. An absent or unknown capability stays disabled. The normative behavior is described in [`cafe-scanner-wallet/ScanEIP7702.md`](https://github.com/create2-labs/cafe-scanner-wallet/blob/main/ScanEIP7702.md).
 
 ## Why chain activation matters
 
@@ -41,7 +41,7 @@ Protocol definition: [EIP-7702 — Set Code for EOAs](https://eips.ethereum.org/
 - A wallet scan reports a delegation only when the address contains a valid designator on a chain configured by CAFE as EIP-7702-enabled.
 - The scanned account remains classified as an EOA when its only code is a valid EIP-7702 designator.
 - The reported address is an **EIP-7702 delegation target address**. The wallet scanner does not claim that it is a contract, a smart account, an ERC-4337 implementation, or a safe target.
-- An empty `delegations` array means that no designator was found on the **responding, EIP-7702-enabled chains scanned by CAFE**. It is not proof about unsupported chains or chains whose RPC call failed.
+- No `delegation_target` related address means that no designator was found on the **responding, EIP-7702-enabled chains scanned by CAFE**. It is not proof about unsupported chains or chains whose RPC call failed.
 - An address can be delegated on one chain and be an ordinary EOA, a contract, or unavailable on another chain. Results are evaluated independently per chain.
 
 ## Administrator rule
@@ -101,7 +101,7 @@ Minimum tests must cover:
 - disabled or unspecified chain plus the same 23 bytes → not interpreted as EIP-7702;
 - enabled chain plus wrong length or prefix → not a designator;
 - mixed chains: delegated EOA, ordinary EOA, contract bytecode, and RPC error are handled independently;
-- `delegations=[]` when no responding enabled chain returns a valid designator.
+- no `delegation_target` related address when no responding enabled chain returns a valid designator.
 
 ## Ownership and update path
 
