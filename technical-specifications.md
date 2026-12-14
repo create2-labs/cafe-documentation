@@ -56,7 +56,7 @@ This document describes **how CAFE is built and operated**: services, APIs, pers
 | Scanners | Separate worker images (wallet EVM, TLS) |
 | On-chain indexer | `cafe-indexer-gateway`: sole Moralis or Etherscan caller, NATS page subject |
 | Frontend | Web SPA (React) |
-| Edge | NGINX (or equivalent) — `/api/discovery/v1`, `/api/cpm/v1` |
+| Edge | Routing of `/api/discovery/v1`, `/api/cpm/v1` |
 | Contracts | Shared wire types in `cafe-contracts` |
 
 Non-goals for this document: line-by-line OpenAPI field lists (see per-repo `openapi/` and developer guide).
@@ -74,7 +74,7 @@ Non-goals for this document: line-by-line OpenAPI field lists (see per-repo `ope
 | `cafe-crypto-backend` | PQC cryptographic tooling |
 | `cafe-scanner-wallet` | Address scanner (image `oleglod/cafe-scanner-onchain`). `wallet` is the inherited name of the scan kind, the subjects, the routes, and the repository. |
 | `cafe-scanner-tls` | TLS scanner. It still publishes presence with local `ScannerPresenceMessage`. |
-| `cafe-scanner-enrichment` | Scaffolding only: no enrichment is produced yet. |
+| `cafe-scanner-enrichment` | Enrichment service. One image (`oleglod/cafe-scanner-enrichment`), one deployment per family; `ENRICHMENT_FAMILIES` chooses the family. The `history` family is available. |
 | `cafe-indexer-gateway` | Only caller of Moralis and Etherscan. Image `oleglod/cafe-indexer-gateway`. Readiness is `GET /health`. |
 | `cafe-edge` | PQC-capable reverse proxy images |
 | `cafe-contracts` | Shared observation and event schemas |
@@ -113,7 +113,7 @@ Non-goals for this document: line-by-line OpenAPI field lists (see per-repo `ope
      └─────────────────┘
 ```
 
-Discovery publishes scan work on NATS. `cafe-scanner-wallet` and `cafe-scanner-tls` perform the scans. `cafe-persistence` writes scan and policy state to Postgres. `cafe-indexer-gateway` is the only caller of Moralis or Etherscan.
+Discovery publishes scan work and enrichment requests on NATS. `cafe-scanner-wallet` and `cafe-scanner-tls` perform the scans; `cafe-scanner-enrichment` performs the history enrichment. `cafe-persistence` writes scan and policy state to Postgres. `cafe-indexer-gateway` is the only caller of Moralis or Etherscan.
 
 ### CPM ↔ Discovery coupling
 
@@ -125,7 +125,7 @@ See [docs/architecture/cpm-v1-flow.md](./docs/architecture/cpm-v1-flow.md) and [
 
 ### On-chain indexer gateway
 
-`cafe-indexer-gateway` is the only process that calls Moralis or Etherscan. The wallet scanner no longer reads transaction history or recovers public keys, so no process publishes the page subject today. The gateway selects one provider at startup: `etherscan`, `moralis`, or `none`. It does not fail over or mix providers. It does not publish scanner presence. Readiness is `GET /health`: `UP` only when NATS is ready for the current connection generation. The selected name is the startup log and a single `indexer_gateway_provider_info` series set to 1. It is not a field of `/health`, of presence, of the page contract, or of a screen. The TLS scanner still publishes presence with its local `ScannerPresenceMessage`.
+`cafe-indexer-gateway` is the only process that calls Moralis or Etherscan. The history enrichment service is the requester of the page subject; the wallet scanner does not read history. The gateway selects one provider at startup: `etherscan`, `moralis`, or `none`. It does not fail over or mix providers. It does not publish scanner presence. Readiness is `GET /health`: `UP` only when NATS is ready for the current connection generation. The selected name is the startup log and a single `indexer_gateway_provider_info` series set to 1. It is not a field of `/health`, of presence, of the page contract, or of a screen. The TLS scanner still publishes presence with its local `ScannerPresenceMessage`.
 
 The chain file mounted on the gateway is the catalogue. Every page request is checked against it first. An unknown `chain_id` is `unsupported_chain` and the provider is not called. `moralis_chain_name` is required only after that check, and only when Moralis is selected. A known chain without that alias is a configuration error. Etherscan does not use the alias.
 
@@ -156,7 +156,7 @@ Canonical path prefixes (edge):
 | Discovery | `GET /api/version` | `GET :8080/version` | `{"version":"…"}` |
 | CPM | `GET /api/cpm/version` | `GET :8082/version` | `{"version":"…"}` |
 
-NGINX templates and contract guards: `cafe-deploy` (**CPM-OPS-3**, Discovery **DISC-OPS-1**).
+Edge templates and contract guards: `cafe-deploy` (**CPM-OPS-3**, Discovery **DISC-OPS-1**).
 
 **Route registration order (Discovery):** register `…/wallets/scans` and `…/wallets/scans/{scan_id}` **before** `…/wallets/{wallet_id}` so `scans` is not captured as a wallet id.
 
@@ -180,20 +180,36 @@ Scan execution and row writes are not Discovery binaries. `cafe-scanner-wallet` 
 
 The wallet scanner must gate EIP-7702 designator parsing with an explicit per-chain capability. Missing or unknown capability is disabled; the 23-byte pattern cannot enable the interpretation by itself. The common inventory, official evidence, configuration ownership, parsing rules, and minimum test matrix are defined in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md).
 
-### Address scan and qualification (merged state)
+### Address scan and qualification
 
-The scan kind keeps the inherited name `wallet`; it now scans any address. Discovery publishes the request on `scan.requested.wallet` with `chain_ids`, the chain identifiers of its chain list. `cafe-scanner-wallet` reads every chain named in the request and publishes one `observation/address/v1` result (`cafe-contracts`):
+The scan kind keeps the inherited name `wallet`; it scans any address. Discovery publishes the request on `scan.requested.wallet` with `chain_ids`, the chain identifiers of its chain list. `cafe-scanner-wallet` reads every chain named in the request and publishes one `observation/address/v1` result (`cafe-contracts`). Discovery serves it under `result` of `GET /discovery/v1/wallets/scans/{scan_id}`:
 
 | Field | Meaning |
 | --- | --- |
-| `account_type` | `eoa`, `contract`, or `blank` (no observed chain shows code or activity) |
-| per-chain qualification | The observed chains, and the chains left unobserved |
-| related addresses | EIP-7702 delegation targets (role `delegation_target`) |
-| anomalies, key facts | Key facts only for an `eoa` |
+| `account_type` | `eoa`, `contract`, or `blank` (no observed chain shows code or activity). Absent for a failed scan. |
+| `chains` | The observed chains, each with its qualification (`eoa`, `contract`, `not_deployed`, `blank`), its nonce, and, for an `eoa`, `key_exposed` |
+| `unobserved_chain_ids` | The requested chains that were not observed. They carry no qualification. |
+| `related_addresses` | Addresses related to the scanned one, such as an EIP-7702 delegation target (role `delegation_target`). They are never qualified or scanned. |
+| `anomalies` | `contract_with_eoa_activity` |
+| `observed_at` | When the qualification was observed |
+| `enrichments` | The enrichments of the scan, with their status and per-chain outcomes. Detail only, never on a list item. |
 
-A result lists at least one observed chain, or the scan fails. `cafe-persistence` stores `account_type` and the qualification in `scan_results`, the related addresses in `scan_related_addresses`, and creates the `scan_enrichments` table. It publishes `cafe.discovery.wallet.observed` only for an `eoa`. The enrichment routes of the internal persistence contract are documented in its OpenAPI file but are not served yet.
+A result lists at least one observed chain, or the scan fails and presents no qualification. Contract code on one observed chain decides `contract` for every chain. `cafe-persistence` stores the qualification in `scan_results`, the related addresses in `scan_related_addresses`, and the enrichments in `scan_enrichments`. It publishes `cafe.discovery.wallet.observed` only for an `eoa`. The wallet CBOM route answers `404` unless `account_type` is `eoa`.
 
-Target, not current: Discovery does not yet expose `account_type` or the per-chain qualification in its public v1 API, CPM does not yet refuse an address that is not an `eoa`, the frontend does not show the qualification, and enrichments (history, deployer) are not produced. These steps are in `ADR_20261023_scanner_onchain` (`cafe-adr`).
+### History enrichment
+
+An enrichment extends the visibility of a scan after its qualification. It never changes the qualification.
+
+- **Trigger.** When an `eoa` scan settles, Discovery records one `history` enrichment (`PENDING`), publishes the request, and owns the state machine. The history is included in the scan: it costs no extra credit.
+- **Service.** `cafe-scanner-enrichment` (`ENRICHMENT_FAMILIES=history`) consumes the request, reads the history through the indexer gateway page subject, reads the transactions through each chain's RPC endpoint, and publishes `started`, then `completed` or `failed`. It serves `GET /health` and `GET /metrics`.
+- **States.** `PENDING`, `RUNNING`, `DONE`, `ERROR`. An enrichment still open after 15 minutes becomes `ERROR` with the cause `timeout`.
+- **Per-chain outcomes.** `pending`, `observed` (with the transaction), `not_observed` (the source found no transaction, not proof that the address never transacted), `error` (with a code such as `nonce_unread`, retried only by a new scan).
+- **Result fields.** `public_key`, `transaction_hash`, `exposed_network`, and `public_key_recovery` (`not_required`, `recovered`, `unresolved`) stay empty until the history is done.
+- **Not available.** Ordered enrichment families, and the `deployer` family, are not available.
+
+### CPM eligibility
+
+Only an `eoa` scan is eligible to CPM. CPM answers `422` `ADDRESS_NOT_EOA` for a scan that is a `contract`, a `blank`, or has no `account_type`, after the W2 check.
 
 ### Scan persistence model (target)
 
@@ -267,7 +283,7 @@ Integrated narrative: [`cafe-crypto-policy-mgt/docs/CPM_OPTION_A_INTEGRATED.md`]
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
 | `GET /version` | Public | Running CPM image tag (`internal/version`, `APP_VERSION` at build) |
-| Edge `GET /api/cpm/version` | Public | Same handler via NGINX → `cafe-cpm:8080/version` |
+| Edge `GET /api/cpm/version` | Public | Same handler through the edge |
 
 Contract matches Discovery `GET /version` / `GET /api/version`. Consumed by Platform Status (**CPM-UI-7A**) through `platformService.getCpmVersion()`.
 
@@ -377,7 +393,7 @@ When `POST /api/cpm/v1/policies/decisions/explore` returns HTTP **200** with emp
 
 ## Infrastructure and deployment
 
-- **`cafe-deploy`:** Docker Compose stacks, Ansible, nginx templates, smoke scripts. One `oleglod/cafe-indexer-gateway` replica.
+- **`cafe-deploy`:** Docker Compose stacks, Ansible, smoke scripts. One `oleglod/cafe-indexer-gateway` replica.
 - **Public edge:** the edge modes and their operation are documented in `cafe-deploy`.
 
 - **Immutability smoke suite** (orchestrated by `scripts/tests-scans.sh`):
@@ -432,7 +448,7 @@ sequenceDiagram
 
 Events must not upsert by `(user_id, address)` in a way that replaces `scan_id`.
 
-Wallet history pages use a separate subject, `cafe.indexer.gateway.transactions.page.v1`. A requester publishes; the gateway replies on the request inbox. No scanner publishes it today. That subject is not part of the scan lifecycle above.
+Wallet history pages use a separate subject, `cafe.indexer.gateway.transactions.page.v1`. A requester publishes; the gateway replies on the request inbox. The history enrichment service publishes it. That subject is not part of the scan lifecycle above.
 
 ---
 
@@ -468,7 +484,6 @@ cd cafe-deploy/scripts
 | NIST PQC standards | Algorithm classification |
 | Ethereum / EVM RPC | Wallet scans |
 | TLS 1.3 + hybrid KEM test endpoints | TLS scans |
-| Turnstile (optional) | Sign-up bot protection |
 
 ---
 

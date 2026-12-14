@@ -131,7 +131,7 @@ Grafana reads Prometheus (`http://prometheus:9090`), not raw CPM `/metrics` on t
 ./scripts/test-imm-ops-2.sh static
 ./scripts/test-imm-ops-2.sh live
 
-# Populate counter (requires JWT on stack)
+# Populate counter (requires a signed-in user)
 DISCOVERY_BASE=http://localhost:8080 CPM_BASE_URL=http://localhost:8082 \
   ../cafe-crypto-policy-mgt/scripts/test-imm-ops-1.sh smoke
 ```
@@ -153,7 +153,7 @@ export SCAN_ID='1400d642-f0cf-4e01-ab2c-3202e0959679'   # known wallet scan
 export CRYPTO_POLICY_ID='cpm_pq_account_validation_v1'
 ```
 
-### 1. Session JWT
+### 1. Sign in
 
 ```bash
 TOKEN=$(curl -fsS -X POST "${DISCOVERY_BASE}/auth/signin" \
@@ -257,7 +257,7 @@ curl -fsS -G 'http://localhost:9090/api/v1/query' \
 
 ### 6. Integrated smoke (repeatable)
 
-From `cafe-deploy` (sets JWT, detail, explore, optional persist):
+From `cafe-deploy` (signs in, reads detail, explores, optional persist):
 
 ```bash
 USE_FIXED_TEST_USER=1 \

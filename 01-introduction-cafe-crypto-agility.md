@@ -152,7 +152,7 @@ CAFE unifies four integrated layers:
 
 | Service        | Goal                                                                  | Key Functions                                        | Output                          |
 | ------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
-| **Discovery**      | Identify on-chain and network quantum exposures                           | Wallet scan, EOA/AA detection, TLS audit, NIST level     | [CBOM (Crypto BOM)](https://cyclonedx.org/capabilities/cbom/)          |
+| **Discovery**      | Identify on-chain and network quantum exposures                           | Address scan (EOA, contract, or blank, per chain), transaction history, TLS audit, NIST level     | [CBOM (Crypto BOM)](https://cyclonedx.org/capabilities/cbom/)          |
 | **Crypto Policy Manager**        | Define and apply cryptographic governance policies                        | JSON policy, enforcement API                             | Policy snapshot + compliance status |
 | **Remediation**    | Securely sign and migrate wallets using PQC + ZK  | Key generation, ZK attestation, proxy signing (ERC-4337) | Signed TX + verifiable audit logs   |
 | **Infrastructure** | Orchestrate and monitor the full CAFE ecosystem                           | Resource provisioning, orhcestration, security, telemetry etc.          | Logs, metrics, audit trail          |
@@ -172,10 +172,10 @@ CAFE unifies four integrated layers:
 
 **Wallet Quantum-Risk Assessment**
 
-Discovery analyzes Ethereum wallets (EOAs) across multiple chains to determine their quantum exposure status:
+Discovery analyzes Ethereum addresses across multiple chains, qualifies each one (EOA, contract, or blank), and determines the quantum exposure status of an EOA:
 
 - Detection of public key exposure on-chain
-- Account type classification (EOA vs AA/ERC-4337)
+- Account type qualification (EOA, contract, or blank)
 - NIST security level calculation
 - Multi-chain support (Ethereum, Arbitrum, Polygon, Base, Optimism, etc.)
 

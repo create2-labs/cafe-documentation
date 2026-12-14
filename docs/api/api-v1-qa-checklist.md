@@ -49,8 +49,6 @@ Both version endpoints return `{"version":"<deploy-tag>"}` with no auth.
 - Scan delete docs state that Discovery owns scan deletion and CPM owns policy-reference truth.
 - `409 SCAN_REFERENCED_BY_POLICY` comes only from CPM's internal reference verdict.
 - CPM reference-check outages, malformed responses, timeouts, and internal `401` or `403` are documented as `503 POLICY_REFERENCE_CHECK_UNAVAILABLE` to the end user.
-- Edge docs keep `/api/internal/*` blocked from public routing.
-- Service-token docs distinguish user Bearer JWTs from internal service tokens.
 
 ## Cross-Repository Follow-up
 

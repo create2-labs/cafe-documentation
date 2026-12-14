@@ -10,10 +10,9 @@
       1. [Data collection and processing](#data-collection-and-processing)
       2. [User rights](#user-rights)
       3. [Security and data protection](#security-and-data-protection)
-      4. [Consent and cookies](#consent-and-cookies)
-      5. [Sub-processors and data sharing](#sub-processors-and-data-sharing)
-      6. [Retention](#retention)
-      7. [Contact](#contact)
+      4. [Sub-processors and data sharing](#sub-processors-and-data-sharing)
+      5. [Retention](#retention)
+      6. [Contact](#contact)
    4. [Security](#security)
    5. [Features](#features)
       1. [User accounts and authentication](#user-accounts-and-authentication)
@@ -127,7 +126,7 @@ CPM → cafe-persistence (internal/cp/v1)
 cafe-indexer-gateway → Moralis or Etherscan
 ```
 
-Discovery publishes scan work on NATS. The two scanners perform the scans. `cafe-persistence` is the single writer of scan lifecycle events and of crypto-policy rows. The indexer gateway is the only Moralis or Etherscan caller.
+Discovery publishes scan work and enrichment requests on NATS. The two scanners perform the scans and the enrichment service performs the history. `cafe-persistence` is the single writer of scan lifecycle events and of crypto-policy rows. The indexer gateway is the only Moralis or Etherscan caller.
 
 **CPM integration:** the UI and CPM correlate work by **`scan_id`** from Discovery v1 wallet scans. TLS scans remain Discovery-only for product flows. See [docs/architecture/cpm-v1-flow.md](./docs/architecture/cpm-v1-flow.md).
 
@@ -139,7 +138,7 @@ Discovery publishes scan work on NATS. The two scanners perform the scans. `cafe
 
 CAFE processes, per authenticated user:
 
-- Account identifiers (email, session tokens).
+- Account identifiers (email).
 - Wallet addresses and chain identifiers submitted for scans.
 - TLS endpoint URLs submitted for scans.
 - Scan results and policy payloads owned by the user.
@@ -158,18 +157,12 @@ Users may request, subject to applicable law:
 
 ### Security and data protection
 
-- **Encryption in transit:** TLS 1.2+ between clients and edge; post-quantum KEM where deployed on edge images.
-- **Authentication:** session tokens issued by Discovery; CPM reuses the same Bearer token (no separate user JWT).
 - **Authorization:** owner-scoped resources; scan and policy operations require authenticated identity matching resource owner.
-- **Logging:** access and security events retained per operational policy (typically up to one year for audit).
-
-### Consent and cookies
-
-If analytics or non-essential cookies are enabled in a given deployment, users must be able to accept or refuse them and change preferences. A privacy notice must describe processing.
+- Security options of a deployment are documented in `cafe-deploy` and `cafe-expresso`.
 
 ### Sub-processors and data sharing
 
-Deployments may use cloud hosting, email, and CAPTCHA providers. Each sub-processor must meet contractual data-protection requirements. Cross-border transfers, if any, require documented safeguards.
+Deployments may use cloud hosting and email providers. Each sub-processor must meet contractual data-protection requirements. Cross-border transfers, if any, require documented safeguards.
 
 ### Retention
 
@@ -183,9 +176,8 @@ Product and security contact points are defined per deployment (DPO where applic
 
 ## Security
 
-CAFE follows [OWASP](https://owasp.org/) practices, including:
+Product rules:
 
-- **Authentication** via Discovery sign-in (password + bot protection where configured); optional PQC JWT algorithms on supported deployments.
 - **Authorization** documented per feature (owner scope, CPM scan guards W1–W8).
 - **Fail-closed** behavior when upstream Discovery or CPM lookups are unavailable for guards (no silent bypass of W1).
 - **TLS scanning** is informational; it does not remediate endpoints.
@@ -200,7 +192,7 @@ CAFE follows [OWASP](https://owasp.org/) practices, including:
 
 #### Create account
 
-- User signs up with email and password (and Turnstile or equivalent where enabled).
+- User signs up with email and password.
 - Account is activated after verification rules configured for the deployment.
 
 #### Read account
@@ -217,9 +209,19 @@ CAFE follows [OWASP](https://owasp.org/) practices, including:
 
 ### Wallet scans (Discovery)
 
-A wallet scan covers one address: an account, a contract, or an address with no activity. The scanner qualifies the address on each chain that Discovery names in the scan request, and the address is reported as `eoa`, `contract`, or `blank`. This qualification is stored today; Discovery's public API, CPM, and the user interface do not expose it yet. Wallet observations are evaluated per requested chain. EIP-7702 delegation semantics apply only when that chain is explicitly enabled as supporting EIP-7702; matching bytes on an unsupported or unknown chain are not a delegation fact. A delegation target remains unqualified until a separate smart-contract scanner analyses it.
+A wallet scan covers one address: an account, a contract, or an address with no activity. The route and the name `wallet` are inherited; they designate the scan of any address. One scan reads every chain Discovery names in the request and gives one result, or fails; it is never partial.
 
-An empty delegation collection means that no valid designator was found on responding, EIP-7702-enabled chains. It is not a global proof of absence. The current chain inventory and official activation evidence are normative in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md).
+- **Account type.** The result states `account_type`: `eoa`, `contract`, or `blank`. Contract code on one observed chain makes the address a `contract` for every chain. `blank` means no observed chain shows code or activity: CAFE cannot tell an unused account from an undeployed contract.
+- **Qualification per chain.** Each observed chain shows its qualification (EOA, contract, not deployed, blank), its nonce, and, for an EOA, whether the key is exposed.
+- **Unobserved chains.** The chains CAFE could not read are listed. They carry no qualification and take no part in the account type. A scan with no observed chain fails.
+- **Related addresses and anomalies.** A related address, such as an EIP-7702 delegation target, is shown and never qualified or scanned. The anomaly `contract_with_eoa_activity` flags contract code on one chain and EOA-like activity on another.
+- **Observation time.** The qualification is valid at the observation time; a later change appears only in a new scan.
+- **CPM eligibility.** Only an `eoa` scan is eligible to CPM (`422` `ADDRESS_NOT_EOA` otherwise), and the CBOM exists only for an `eoa` scan.
+- **History.** For an `eoa` scan, the transaction history is an included enrichment: no extra credit, asynchronous, read after the qualification. It shows its status (pending, finished, failed) and, per chain, a transaction observed, no transaction observed, or an error, and it can recover the public key. A history error or delay never changes the qualification or the key exposure. "No transaction observed" does not mean the address never transacted. Ordered enrichments (for example the deployer of a contract) are not available.
+
+EIP-7702 delegation semantics apply only when that chain is explicitly enabled as supporting EIP-7702; matching bytes on an unsupported or unknown chain are not a delegation fact. A delegated EOA keeps its key and stays an `eoa`.
+
+No delegation target means that no valid designator was found on responding, EIP-7702-enabled chains. It is not a global proof of absence. The current chain inventory and official activation evidence are normative in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md).
 
 #### Create (queue scan)
 
@@ -305,7 +307,7 @@ States: `requested` → `started` → `completed` | `failed` (or `requested` →
 - CPM **rejoue couche A then B**; couche B failure → **400** `PROVIDER_USER_CONSTRAINTS_INCOMPATIBLE`.
 - **W2** on explore / challenge / persist: non-latest → **422** `SCAN_NOT_LATEST`; Discovery down → **503** `DISCOVERY_UNAVAILABLE`.
 - EOA without signed authorization → **403** `WALLET_CONTROL_PROOF_REQUIRED`. Active policy conflict / retry → **409** `POLICY_ALREADY_EXISTS` (reconcile via GET + `payload_sha256`).
-- **NB1 replace:** DELETE policy (JWT) then new signed persist — not atomic.
+- **NB1 replace:** DELETE policy then new signed persist — not atomic.
 - V1 persist is **EOA-only**; non-EOA → **422** `UNSUPPORTED_WALLET_TYPE`.
 - Details: [CP-PERSIST runbook](./docs/architecture/cpm-v1-flow.md).
 
@@ -319,7 +321,7 @@ States: `requested` → `started` → `completed` | `failed` (or `requested` →
 
 #### Assessment (async)
 
-- **`POST /api/cpm/v1/policies/assessment/request`** — wallet scans only; body **`scan_id` + `crypto_policy_id`** only; server loads Discovery detail; client must not send `policy_context` or `selection_request` (HTTP → **400**; NATS → validation error).
+- **`POST /api/cpm/v1/policies/assessment/request`** — `eoa` wallet scans only (`ADDRESS_NOT_EOA` otherwise); body **`scan_id` + `crypto_policy_id`** only; server loads Discovery detail; client must not send `policy_context` or `selection_request` (HTTP → **400**; NATS → validation error).
 
 ### Composition (no server draft)
 
@@ -340,7 +342,7 @@ Rules **W1–W8** apply to **wallet** targets with CPM `binding=discovery`:
 | **W1** | **Persisted policy** blocks rescan (at most one active policy per owner+address) | `POST …/scan` → `409` when **policy** on address (prefer `blocking_kind: "policy"`) | Lookup policies for POST guard |
 | **W2** | CPM only on latest **`completed`** scan for **owner+address** | `GET …/wallets/scans?address=&latest=true` | Explore / challenge / persist → **422** `SCAN_NOT_LATEST` if non-latest; Discovery fail → **503** |
 | **W3** | Delete scan only after policies removed | `409 SCAN_REFERENCED_BY_POLICY` | User deletes policies first |
-| **W4** | Delete policy does not delete scans | Unchanged | `DELETE …/policies?id=` only (JWT; NB1) |
+| **W4** | Delete policy does not delete scans | Unchanged | `DELETE …/policies?id=` only (NB1) |
 | **W5** | History per address | `GET …/wallets/scans?address=` | Read-only correlation |
 | **W6** | CBOM per scan execution | `GET …/wallets/scans/{scan_id}/cbom` | No CBOM storage; `eoa` only (`404` for `contract`, `blank`) |
 | **W8** | Rescan blocked only while in progress | `409 SCAN_IN_PROGRESS` if `requested`/`started` | Independent of W2 |
@@ -505,7 +507,8 @@ Wire event: `cafe.discovery.wallet.observed` v0.1 — see [03-cafe-developer-gui
 1. User authenticates (`POST /auth/signin`).
 2. User calls `POST /api/discovery/v1/scan` with address.
 3. Client polls `GET …/wallets/scans/{scan_id}` until `completed` or `failed`.
-4. User views `result` and optional `…/cbom`.
+4. User views `result` (account type, qualification per chain, unobserved chains, related addresses, anomalies) and, for an `eoa`, the optional `…/cbom`.
+5. For an `eoa`, the history enrichment fills in after the scan; the client reads the scan detail again until it is no longer pending.
 
 ### Create policy from scan (Option A)
 

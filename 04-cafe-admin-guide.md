@@ -6,9 +6,12 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
 
 ## Document Versioning
 
+- v0.17.0
+  - Date: December 14th, 2026
+  - Comments: The stack runs the history enrichment service, `cafe-scanner-enrichment` (one deployment per family, `history` today), beside the address scanner. It reads the shared chain file and its readiness joins `platform_up`. The scan result lists related addresses instead of `delegations`. The indexer gateway and secrets sections no longer detail provider settings.
 - v0.16.0
   - Date: November 26th, 2026
-  - Comments: The wallet scanner (image `oleglod/cafe-scanner-onchain`) scans any address on the chains named in each request. It no longer reads history, so it makes no use of `moralis_chain_name`. Local-cluster guidance no longer names provider or challenge secrets.
+  - Comments: The wallet scanner (image `oleglod/cafe-scanner-onchain`) scans any address on the chains named in each request. It no longer reads history, so it makes no use of `moralis_chain_name`.
 - v0.15.0
   - Date: October 12th, 2026
   - Comments: `cafe-indexer-gateway` is the only Moralis and Etherscan caller. The chain file is that service's catalogue. Readiness `GET /api/indexer-gateway/health` enters `platform_up`. See [ADR_20261007](https://github.com/create2-labs/cafe-adr/blob/main/ADR_20261007_onchain_indexer_service.md).
@@ -39,12 +42,9 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
 - v0.6.0
   - Date: August 18th, 2026
   - Comments: Update **CPM catalog administration** for Capability Provider model (ADR 2026-08): `ProviderManifest` + `SolutionProfile` files via `CPM_PROVIDER_MANIFEST_PATHS`; catalog is now template + instance + provider manifest (three layers); pin refs (`unpinned_pending_fixture` rejected at persist gate); RAZ fixtures procedure.
-- v0.5.0
-  - Date: August 9th, 2026
-  - Comments: **Cloudflare Tunnel** home hosting — `docker-compose.prod-tunnel.yml`, HTTP origin on `127.0.0.1:8080`, pointers to cafe-deploy README and `CAFE_selfhosted.md`.
 - v0.4.0
   - Date: July 21st, 2026
-  - Comments: Dual local deployments — keep **cafe-deploy** (Compose) and add **cafe-expresso** (minikube): Helm deploy, ingress edge at `http://localhost:8080`, signup/signin, pgweb, probes; commands aligned with cafe-expresso `docs/k8s.md`.
+  - Comments: Dual local deployments — keep **cafe-deploy** (Compose) and add **cafe-expresso** (minikube): Helm deploy, pgweb, probes; commands aligned with cafe-expresso `docs/k8s.md`.
 - v0.3.0
   - Date: June 27th, 2026
   - Comments: PostgreSQL retention and capacity — soft-delete growth, monitoring queries, operator remediation (no automated purge in P0).
@@ -66,18 +66,15 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
   4. [Environments and access](#environments-and-access)
     1. [Two local deployments](#two-local-deployments)
     2. [Typical bases](#typical-bases)
-    3. [SSH tunnel (non-public stacks)](#ssh-tunnel-non-public-stacks)
-    4. [Cloudflare Tunnel (home hosting)](#cloudflare-tunnel-home-hosting)
-    5. [Environment files (Compose)](#environment-files-compose)
-    6. [Wallet scanner chain capabilities](#wallet-scanner-chain-capabilities)
+    3. [Environment files (Compose)](#environment-files-compose)
+    4. [Wallet scanner chain capabilities](#wallet-scanner-chain-capabilities)
   5. [Deployment operations](#deployment-operations)
     1. [Local Compose rebuild (cafe-deploy)](#local-compose-rebuild-cafe-deploy)
     2. [Local minikube (cafe-expresso)](#local-minikube-cafe-expresso)
     3. [Frontend CPM mode (admin-relevant)](#frontend-cpm-mode-admin-relevant)
     4. [Staging / production](#staging--production)
-    5. [Production via Cloudflare Tunnel](#production-via-cloudflare-tunnel)
-    6. [Rollback](#rollback)
-    7. [Indexer gateway](#indexer-gateway)
+    5. [Rollback](#rollback)
+    6. [Indexer gateway](#indexer-gateway)
   6. [Health checks and service status](#health-checks-and-service-status)
     1. [Quick probes (Compose)](#quick-probes-compose)
     2. [Quick probes (minikube)](#quick-probes-minikube)
@@ -90,8 +87,7 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
     3. [Operator response (today)](#operator-response-today)
     4. [Constraints before any purge](#constraints-before-any-purge)
     5. [pgweb (manual Postgres UI)](#pgweb-manual-postgres-ui)
-  8. [Authentication and internal tokens (operator view)](#authentication-and-internal-tokens-operator-view)
-  9. [CPM catalogue administration](#cpm-catalogue-administration)
+  8. [CPM catalogue administration](#cpm-catalogue-administration)
     1. [Two layers (must stay consistent)](#two-layers-must-stay-consistent)
     2. [Served catalogue (deploy mount)](#served-catalogue-deploy-mount)
     3. [Two pins](#two-pins)
@@ -101,14 +97,14 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
     7. [Procedure: add a second Capability Provider](#procedure-add-a-second-capability-provider)
     8. [Common catalog mistakes](#common-catalog-mistakes)
     9. [Persisted policies vs catalog](#persisted-policies-vs-catalog)
-  10. [Observability and incidents](#observability-and-incidents)
+  9. [Observability and incidents](#observability-and-incidents)
     1. [CPM explore — no deployable candidate (REQ9)](#cpm-explore--no-deployable-candidate-req9)
     2. [Integrated smoke (Discovery → CPM)](#integrated-smoke-discovery--cpm)
-  11. [Diagnose CPM explore (operator](#diagnose-cpm-explore-operator-curl) `curl`[)](#diagnose-cpm-explore-operator-curl)
-  12. [User-support scenarios](#user-support-scenarios)
-  13. [Secrets and compliance](#secrets-and-compliance)
-  14. [Verification checklist (after catalog or CPM deploy)](#verification-checklist-after-catalog-or-cpm-deploy)
-  15. [Additional resources](#additional-resources)
+  10. [Diagnose CPM explore (operator](#diagnose-cpm-explore-operator-curl) `curl`[)](#diagnose-cpm-explore-operator-curl)
+  11. [User-support scenarios](#user-support-scenarios)
+  12. [Secrets and compliance](#secrets-and-compliance)
+  13. [Verification checklist (after catalog or CPM deploy)](#verification-checklist-after-catalog-or-cpm-deploy)
+  14. [Additional resources](#additional-resources)
 
 ---
 
@@ -120,7 +116,6 @@ Integrators and API consumers should use [03-cafe-developer-guide.md](./03-cafe-
 | Area                                               | This guide                    | Other reference                                                                                                                                                                                                                                      |
 | -------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Compose deploy, image tags, env templates          | Overview + pointers           | [cafe-deploy README](https://github.com/create2-labs/cafe-deploy/blob/main/README.md)                                                                                                                                                                |
-| Cloudflare Tunnel (selfhosted, no inbound ports)   | Overview + commands           | [cafe-deploy Cloudflare Tunnel](https://github.com/create2-labs/cafe-deploy/blob/main/README.md#cloudflare-tunnel-home--no-inbound-ports), [CAFE_selfhosted.md](https://github.com/create2-labs/cafe-deploy/blob/main/docs/CAFE_selfhosted.md)       |
 | minikube / Helm / kubectl                          | Overview + necessary commands | [cafe-expresso](https://github.com/create2-labs/cafe-expresso), `[docs/k8s.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md)`, [ADR GitOps](https://github.com/create2-labs/cafe-deploy/blob/main/ADR/ADR_20260708_gitops.md) |
 | HTTP API integration (`curl`, payloads)            | Minimal (diagnosis only)      | [03-cafe-developer-guide.md](./03-cafe-developer-guide.md)                                                                                                                                                                                           |
 | Explore rejection observability                    | Pointers + checklist          | [docs/operations/cpm-explore-no-candidate-observability.md](./docs/operations/cpm-explore-no-candidate-observability.md)                                                                                                                             |
@@ -145,8 +140,8 @@ Both remain valid. Do not drop Compose references while minikube P0 is the GitOp
 
 | Deployment         | Repo            | Operator entry                                                                                                                                      |
 | ------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Docker Compose** | `cafe-deploy`   | `docker compose` + env files + NGINX edge                                                                                                           |
-| **minikube P0**    | `cafe-expresso` | Helm `cafe-platform` + ingress-nginx; full kubectl tutorial in `[docs/k8s.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md)` |
+| **Docker Compose** | `cafe-deploy`   | `docker compose` + env files                                                                                                           |
+| **minikube P0**    | `cafe-expresso` | Helm `cafe-platform`; full kubectl tutorial in `[docs/k8s.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md)` |
 
 
 
@@ -156,21 +151,12 @@ Both remain valid. Do not drop Compose references while minikube P0 is the GitOp
 
 | Context                      | User / edge                                        | Discovery (direct)                                            | CPM (direct)                                    |
 | ---------------------------- | -------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
-| Local Compose                | `http://localhost` or `https://localhost`          | `http://localhost:8080`                                       | `http://localhost:8082`                         |
-| **Local minikube**           | `http://localhost:8080` (ingress port-forward)     | port-forward `svc/cafe-discovery-backend 8080:8080` if needed | port-forward `svc/cafe-cpm 8082:8080` if needed |
+| Local Compose                | `http://localhost`                                 | `http://localhost:8080`                                       | `http://localhost:8082`                         |
+| **Local minikube**           | `http://localhost:8080`                           | port-forward `svc/cafe-discovery-backend 8080:8080` if needed | port-forward `svc/cafe-cpm 8082:8080` if needed |
 | Staging / prod (public VM)   | `https://<host>`                                   | Internal only                                                 | Internal only                                   |
-| **Prod + Cloudflare Tunnel** | `https://cafe.create2-labs.fr` (TLS at Cloudflare) | Internal only; origin `http://127.0.0.1:8080`                 | Internal only                                   |
 
 
-**minikube signup / signin (browser):** use `http://localhost:8080/signup` and `http://localhost:8080/signin`. Keep a terminal with:
-
-```bash
-kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8080:80
-```
-
-Do **not** port-forward only `svc/cafe-frontend` for UI+API — that pod is static SPA nginx and answers **405** on `POST /api/auth/signup`. The edge is **ingress-nginx** (Compose equivalent: cafe-deploy NGINX).
-
-Public routes at the edge (same path contract on Compose NGINX and minikube Ingress):
+Public routes at the edge (same path contract on Compose and minikube):
 
 - Discovery: `/api/discovery/v1/...`
 - Auth: `/api/auth/signup`, `/api/auth/signin`
@@ -183,64 +169,39 @@ Public routes at the edge (same path contract on Compose NGINX and minikube Ingr
 
 CPM `GET /metrics` is scraped inside the cluster / Docker network (not exposed through the public edge). See **Observability** below. Grafana is **not** in minikube P0 (phase 1b / PR10–PR11).
 
-### SSH tunnel (non-public stacks)
-
-When services are not published on the public host, use the tunnel workflow documented in [cafe-deploy README — Access to non-public services](https://github.com/create2-labs/cafe-deploy/blob/main/README.md#access-to-non-public-services-ssh-tunnel).
-
-### Cloudflare Tunnel (home hosting)
-
-Use Cloudflare Tunnel when CAFE runs on a **home** network and you must not open inbound 80/443 on the ISP box (double NAT / CGNAT friendly).
-
-
-| Piece                            | Role                                               |
-| -------------------------------- | -------------------------------------------------- |
-| Cloudflare DNS + Tunnel          | Public HTTPS for `cafe.create2-labs.fr`            |
-| `cloudflared` on the host        | Outbound tunnel to origin `http://localhost:8080`  |
-| `docker-compose.prod-tunnel.yml` | Same prod images; NGINX HTTP edge on loopback only |
-
-
-Do **not** publish only the frontend container: `/api/`* still requires the NGINX edge. Named tunnels reject self-signed HTTPS origins unless TLS verify is disabled; the tunnel compose path uses plain HTTP instead.
-
-Canonical operator docs:
-
-- Quick path: [cafe-deploy README — Cloudflare Tunnel](https://github.com/create2-labs/cafe-deploy/blob/main/README.md#cloudflare-tunnel-home--no-inbound-ports)
-- Full home guide (OpenWrt, DNS, firewall): [CAFE_selfhosted.md](https://github.com/create2-labs/cafe-deploy/blob/main/docs/CAFE_selfhosted.md)
-
-
-
 ### Environment files (Compose)
 
 Each Compose deployment uses an env file rendered before `docker compose up`:
 
 ```bash
 cd cafe-deploy
-cp env/dev.env.template env/dev.local.env   # edit secrets locally; never commit
+cp env/dev.env.template env/dev.local.env
 ./scripts/render-templates.sh env/dev.local.env
 docker compose -f docker-compose.dev.yml --env-file env/dev.local.env up -d
 ```
 
-Key version pins (examples): `DISCOVERY_VERSION`, `FRONTEND_VERSION`, `CPM_VERSION`, `CPM_CATALOGUE_REVISION`, `NGINX_VERSION`. Image tags roll back a binary. `CPM_CATALOGUE_REVISION` rolls back the catalogue files; it is independent of `CPM_VERSION` (see [Two pins](#two-pins)).
+Key version pins (examples): `DISCOVERY_VERSION`, `FRONTEND_VERSION`, `CPM_VERSION`, `CPM_CATALOGUE_REVISION`. Image tags roll back a binary. `CPM_CATALOGUE_REVISION` rolls back the catalogue files; it is independent of `CPM_VERSION` (see [Two pins](#two-pins)).
 
-On **minikube**, secrets are a Kubernetes Secret (`cafe-platform-secrets`) — see [cafe-expresso](https://github.com/create2-labs/cafe-expresso/blob/main/docs/secrets.md) `docs/secrets.md` and deploy commands below (never commit plaintext).
+Secret handling is documented in [cafe-deploy](https://github.com/create2-labs/cafe-deploy) and [cafe-expresso](https://github.com/create2-labs/cafe-expresso).
 
 ### Wallet scanner chain capabilities
 
-The running stack has one chain file. Compose and Helm mount it read-only at `/app/config.yaml` on five workloads: `cafe-discovery-backend`, `cafe-persistence`, `cafe-scanner-wallet`, `cafe-scanner-tls`, and `cafe-indexer-gateway`.
+The running stack has one chain file. Compose and Helm mount it read-only at `/app/config.yaml` on six workloads: `cafe-discovery-backend`, `cafe-persistence`, `cafe-scanner-wallet`, `cafe-scanner-tls`, `cafe-scanner-enrichment` (history), and `cafe-indexer-gateway`.
 
-| Deployment | File operators edit | How it reaches the five workloads |
+| Deployment | File operators edit | How it reaches the six workloads |
 | --- | --- | --- |
 | Compose | `cafe-deploy/config/discovery/config.yaml` | Volume in `compose/20-discovery.yml` |
 | Helm / minikube | `cafe-expresso/charts/cafe-platform/config/discovery-config.yaml` | ConfigMap `discovery-config` |
 
 `cafe-scanner-wallet/config.yaml` is the scanner repository default, for a run outside Compose and Helm. A deployed stack does not read it. Editing that file leaves the running chain list unchanged.
 
-`name` and `chain_id` are the inventory those services share. Discovery also reads `rpc` for `GET /discovery/v1/rpcs`. Discovery sends the `chain_id` of every configured chain in each address scan request, and the wallet scanner reads exactly those chains; a requested chain without an `rpc` entry in the scanner file is reported as unobserved. Persistence uses `name` and `chain_id` when it exports a wallet observation. The wallet scanner reads `rpc` and `supports_eip7702`. `cafe-indexer-gateway` uses the same file as its catalogue: every history request is checked there first, and an absent `chain_id` is `unsupported_chain` with no provider call. `moralis_chain_name` is required only after that check, and only when Moralis is the selected provider. A known chain without that alias is a configuration error. Etherscan does not use the alias. Discovery and Persistence ignore `moralis_chain_name` and `supports_eip7702`. The TLS scanner loads the same file at startup and stops if the file cannot be parsed; it does not scan these chains.
+`name` and `chain_id` are the inventory those services share. Discovery also reads `rpc` for `GET /discovery/v1/rpcs`. Discovery sends the `chain_id` of every configured chain in each address scan request, and the wallet scanner reads exactly those chains; a requested chain without an `rpc` entry in the scanner file is reported as unobserved. Persistence uses `name` and `chain_id` when it exports a wallet observation. The wallet scanner reads `rpc` and `supports_eip7702`; the history enrichment service reads `name`, `chain_id`, and `rpc`. `cafe-indexer-gateway` uses the same file as its catalogue: every history request is checked there first, and an absent `chain_id` is `unsupported_chain` with no provider call. `moralis_chain_name` is required only after that check, and only when Moralis is the selected provider. A known chain without that alias is a configuration error. Etherscan does not use the alias. Discovery and Persistence ignore `moralis_chain_name` and `supports_eip7702`. The TLS scanner loads the same file at startup and stops if the file cannot be parsed; it does not scan these chains.
 
-A change to `name`, `chain_id`, or `rpc` is visible only after Discovery, Persistence, and `cafe-scanner-wallet` restart. A change to `moralis_chain_name` needs a restart of `cafe-indexer-gateway`. A change to `supports_eip7702` needs a restart of `cafe-scanner-wallet`. To give the wallet scanner a different chain list, such as a local chain, replace that service's mount and leave the shared file unchanged. The gateway keeps the shared catalogue.
+A change to `name`, `chain_id`, or `rpc` is visible only after Discovery, Persistence, `cafe-scanner-wallet`, and the history enrichment service restart. A change to `moralis_chain_name` needs a restart of `cafe-indexer-gateway`. A change to `supports_eip7702` needs a restart of `cafe-scanner-wallet`. To give the wallet scanner a different chain list, such as a local chain, replace that service's mount and leave the shared file unchanged. The gateway keeps the shared catalogue.
 
 EIP-7702 is a chain protocol capability, not a property that can be inferred safely from an RPC endpoint or from matching account-code bytes. Each wallet-scanner chain entry declares `supports_eip7702`. An absent or unknown value stays disabled. Before enabling a new chain, verify its activation in an official chain source and update the common inventory. Keep the Helm copy aligned with the Compose source.
 
-The eight currently configured chains set `supports_eip7702: true`. Discovery returns `delegations` on the wallet scan result. The scan detail lists each chain id and its delegation target address. Their chain IDs, activation gates, official sources, user-visible semantics, and developer rules are maintained in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md).
+The eight currently configured chains set `supports_eip7702: true`. The scan detail lists a delegation target as a related address with the role `delegation_target`. Their chain IDs, activation gates, official sources, user-visible semantics, and developer rules are maintained in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md).
 
 After changing a capability, confirm `cafe-scanner-wallet` loaded the intended file. If historical block scans are added later, a boolean is no longer sufficient: the scanner must compare the observed block with the chain's activation block or timestamp.
 
@@ -271,22 +232,16 @@ Necessary and sufficient commands (from `[docs/k8s.md](https://github.com/create
 cd cafe-expresso
 export NS=cafe-platform
 
-# Cluster (16 GB Mac: 8 GB for minikube). Use Calico when NetworkPolicies matter (PR6+).
+# Cluster (16 GB Mac: 8 GB for minikube).
 minikube start --memory=8192 --cpus=4 --driver=docker
-# or: minikube start --memory=8192 --cpus=4 --driver=docker --cni=calico
 kubectl cluster-info
-minikube addons enable ingress
 
 helm upgrade --install cafe-platform charts/cafe-platform \
   --namespace "$NS" --create-namespace \
   -f charts/cafe-platform/values.yaml \
   -f charts/cafe-platform/values-minikube.yaml
 
-# Create the platform secret as described in cafe-expresso docs/k8s.md
-
-# Edge for browser + /api (leave running)
-kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8080:80
-# → http://localhost:8080/  (signup: http://localhost:8080/signup)
+# Edge access and platform configuration: see cafe-expresso docs/k8s.md
 
 # Optional full smoke
 ./scripts/smoke/smoke-minikube.sh
@@ -300,8 +255,6 @@ kubectl delete namespace "$NS"                  # full wipe including PVC
 minikube stop                                  # stop cluster
 # minikube delete                              # destructive
 ```
-
-RBAC / Argo CD (PR7–PR8): ServiceAccounts, AppProject without `Secret`/`Namespace` sync — see cafe-expresso `[docs/security-rbac.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/security-rbac.md)` and `./scripts/smoke/pr8-rbac-argocd.sh`.
 
 ### Frontend CPM mode (admin-relevant)
 
@@ -318,39 +271,7 @@ Set in `env/dev.local.env` before `redeployalldev.sh` (Compose). Release / minik
 
 Follow [cafe-deploy — Release & Deployment Workflow](https://github.com/create2-labs/cafe-deploy/blob/main/README.md#release--deployment-workflow-rc--staging--production): RC images → staging validation → promoted tags → production compose update. Cloud Kubernetes (OVH MKS) follows cafe-expresso after minikube PR9 validation (ADR).
 
-On a public VM, use `docker-compose.prod.yml` (TLS on 80/443). For home hosting without inbound ports, use [Production via Cloudflare Tunnel](#production-via-cloudflare-tunnel) instead.
-
-### Production via Cloudflare Tunnel
-
-From `cafe-deploy` on the home host:
-
-```bash
-cp env/prod.tunnel.env.template env/prod.tunnel.env
-./scripts/render-templates.sh env/prod.local.env env/prod.tunnel.env
-docker compose -f docker-compose.prod-tunnel.yml \
-  --env-file env/prod.local.env --env-file env/prod.tunnel.env up -d
-curl -fsS http://127.0.0.1:8080/healthz
-```
-
-In Cloudflare → **Networks → Tunnels** → Public Hostname:
-
-```text
-Hostname : cafe.create2-labs.fr
-Service  : http://localhost:8080
-```
-
-Then run `cloudflared` on the host (`CLOUDFLARED_TUNNEL_TOKEN` + `./scripts/cloudflare-tunnel.sh`).
-
-Probes after tunnel is healthy:
-
-```bash
-curl -fsS https://cafe.create2-labs.fr/api/version
-curl -fsS https://cafe.create2-labs.fr/api/cpm/version
-curl -fsS https://cafe.create2-labs.fr/api/cpm/healthz
-curl -fsS https://cafe.create2-labs.fr/api/indexer-gateway/health
-```
-
-Do not stack `overrides/prod.yml` with the tunnel override. Grafana / Prometheus remain on loopback (SSH LocalForward), same as classic prod.
+On a public VM, use `docker-compose.prod.yml`. Other hosting options are documented in [cafe-deploy](https://github.com/create2-labs/cafe-deploy).
 
 ### Rollback
 
@@ -360,16 +281,22 @@ Do not stack `overrides/prod.yml` with the tunnel override. Grafana / Prometheus
 
 ### Indexer gateway
 
-`cafe-indexer-gateway`, image `oleglod/cafe-indexer-gateway`, is the only workload that calls Moralis or Etherscan. `searchHistory` stays in the wallet scanner. One provider is selected at startup. The cutover is one stack deployment: this service receives the secrets, and the scanner stops calling the providers. `ETHERSCAN_API_KEY` stays empty, so Moralis remains selected until that secret is filled later.
-
-Compose and Helm run one replica. These variables exist only on that replica: `MORALIS_API_KEY`, `MORALIS_API_URL`, `ETHERSCAN_API_KEY`, `ETHERSCAN_API_URL`, `ETHERSCAN_MAX_CALLS_PER_SECOND`, and `ETHERSCAN_MAX_CALLS_PER_DAY`. For this cutover the ceilings are 3 and 100000. The scanner does not receive them. Do not put a non-empty `ETHERSCAN_API_KEY` in an env template or in the active Kubernetes secret.
-
-The daily counter is in memory on that replica. It resets at UTC midnight and when the process restarts. There is no shared or persistent store. That reset is a best-effort development guard, not a provider quota across restarts. A second replica is a deployment error for those counters.
+`cafe-indexer-gateway`, image `oleglod/cafe-indexer-gateway`, is the only workload that calls Moralis or Etherscan. The history enrichment service is its requester: the wallet scanner does not read history. One provider is selected at startup. Compose and Helm run one replica; a second replica is a deployment error because the daily counter is in memory and resets at UTC midnight and on restart. Provider settings are described in `cafe-deploy` and `cafe-expresso`.
 
 The gateway does not publish presence. The startup log names `etherscan`, `moralis`, or `none`, without the key, the URL, or the ceilings. `indexer_gateway_provider_info` is 1 on exactly one series, with `provider` equal to that name. `indexer_gateway_no_provider_total` counts `no_provider` replies. Provider `none`, a refused authentication, a provider quota, or a provider HTTP failure does not turn `GET /health` to `DOWN`.
 
 Readiness is `GET /health` on the service. The edge path is `GET /api/indexer-gateway/health`. Blackbox job `cafe-indexer-gateway-health` uses labels `platform=cafe` and `mode=blackbox`. A failed probe fails `platform_blackbox_up` and therefore `platform_up`. `/platform/status` then shows `DOWN` and stays a single status. There is no Grafana row and no screen for this service or for the provider name. The ceilings are not returned by health, Discovery, or the NATS page.
 
+
+### History enrichment service
+
+`cafe-scanner-enrichment`, image `oleglod/cafe-scanner-enrichment`, serves the history of an `eoa` scan after its qualification. One image runs one deployment per family; `ENRICHMENT_FAMILIES` chooses the family, and `history` is the only family deployed (Compose service `cafe-scanner-enrichment-history`, Helm workload `scannerEnrichmentHistory`). The deployment mounts the shared chain file and reads the message bus. Ordered families, such as `deployer`, are not available.
+
+- **Readiness.** `GET /health` answers `200` when the bus is connected and the family's consumer is bound, otherwise `503`. A blackbox probe on the internal network, `cafe-enrichment-history-health`, enters `platform_up`; a failed probe turns `/platform/status` to `DOWN`.
+- **Metrics.** `GET /metrics` on the same port is scraped by `cafe-enrichment-history-metrics`.
+- **Version.** `SCANNER_ENRICHMENT_VERSION` pins the image in Compose; the Helm chart pins it in its values.
+- **Abandon.** Discovery turns an enrichment still open after 15 minutes into `ERROR` (`timeout`). The scan qualification is not affected.
+- **Reset.** A reset of the scan data clears the enrichments with the scans.
 ---
 
 
@@ -384,11 +311,11 @@ Readiness is `GET /health` on the service. The edge path is `GET /api/indexer-ga
 curl -fsS http://localhost/api/health          # edge → Discovery health path
 curl -fsS http://localhost:8080/health         # Discovery direct
 curl -fsS http://localhost:8080/version        # Discovery version direct
-curl -kfsS https://localhost/api/version       # Discovery version via NGINX
+curl -fsS http://localhost/api/version         # Discovery version via the edge
 curl -fsS http://localhost:8082/healthz        # CPM direct
 curl -fsS http://localhost:8082/version        # CPM version direct
-curl -kfsS https://localhost/api/cpm/healthz   # CPM via NGINX (prod-like path)
-curl -kfsS https://localhost/api/cpm/version   # CPM version via NGINX (prod-like path)
+curl -fsS http://localhost/api/cpm/healthz     # CPM via the edge
+curl -fsS http://localhost/api/cpm/version     # CPM version via the edge
 curl -fsS http://localhost/api/indexer-gateway/health   # edge → gateway GET /health
 ```
 
@@ -396,7 +323,7 @@ curl -fsS http://localhost/api/indexer-gateway/health   # edge → gateway GET /
 
 ### Quick probes (minikube)
 
-With ingress port-forward on `:8080`:
+With the edge on `:8080`:
 
 ```bash
 export EDGE_BASE=http://localhost:8080
@@ -415,7 +342,7 @@ Direct pod Services (optional):
 export NS=cafe-platform
 kubectl -n "$NS" port-forward svc/cafe-discovery-backend 18080:8080 &
 curl -fsS http://127.0.0.1:18080/health
-kubectl -n "$NS" port-forward svc/prometheus 9090:9090   # Prometheus UI (not on Ingress)
+kubectl -n "$NS" port-forward svc/prometheus 9090:9090   # Prometheus UI (not on the edge)
 ```
 
 Expected version response shape (both services): `{"version":"vX.Y.Z"}` or an RC tag. The SPA **Platform Status** page displays Frontend, Discovery, and CPM versions from `/version.json`, `/api/version`, and `/api/cpm/version` respectively (**CPM-UI-7A**).
@@ -447,7 +374,7 @@ kubectl -n "$NS" get events --sort-by='.lastTimestamp' | tail -20
 **Compose** — after `render-templates.sh`, verify:
 
 - Prometheus **Targets** → `cafe-cpm-api` = UP (`PROMETHEUS_CPM_METRICS_TARGET`, default `cafe-cpm:8080`)
-- Blackbox job `cafe-cpm-health` → `PROMETHEUS_CPM_HEALTH_URL` (default `https://nginx/api/cpm/healthz`)
+- Blackbox job `cafe-cpm-health` → `PROMETHEUS_CPM_HEALTH_URL`
 - Blackbox job `cafe-indexer-gateway-health` → `GET /api/indexer-gateway/health`. A failure fails `platform_up`. No Grafana dashboard for this probe.
 - Grafana dashboard **CAFE - CPM Explore Rejections** (UID `cafe-cpm-explore-rejections`)
 
@@ -584,59 +511,9 @@ Do **not** bulk-delete from `scan_usage_events` to “free space” — that bre
 
 Operator-only tool — **not** in the Helm chart / Compose stack. Same idea as starting `sosedoff/pgweb` by hand on `cafe-network` in cafe-deploy.
 
-**minikube** (from `[docs/k8s.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md)`):
+**minikube:** see [cafe-expresso](https://github.com/create2-labs/cafe-expresso) `docs/k8s.md`.
 
-```bash
-export NS=cafe-platform
-PW=$(kubectl -n "$NS" get secret cafe-platform-secrets \
-  -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
-
-kubectl -n "$NS" port-forward svc/postgres 5432:5432
-# other terminal:
-docker run --rm -p 8081:8081 \
-  sosedoff/pgweb \
-  --url "postgres://cafe:${PW}@host.docker.internal:5432/cafe?sslmode=disable"
-```
-
-UI: [http://127.0.0.1:8081](http://127.0.0.1:8081) — user/DB `cafe`/`cafe`.
-
-With Calico NetworkPolicies, an in-cluster pgweb pod must use `persistence` (or `discoveryBackend`) component labels — see k8s.md Option B.
-
-**Compose:** attach pgweb to the compose network and point at `postgres:5432` with the same credentials from the env file.
-
----
-
-
-
-## Authentication and internal tokens (operator view)
-
-CPM business routes require a **Discovery session JWT**. There is no separate CPM user login.
-
-
-| Variable                                       | Service         | Purpose                                                |
-| ---------------------------------------------- | --------------- | ------------------------------------------------------ |
-| `CPM_AUTH_REQUIRED`                            | CPM             | When `true`, anonymous business API access returns 401 |
-| `CAFE_SESSION_JWT_VALIDATION_URL`              | CPM → Discovery | Session validation endpoint                            |
-| `CAFE_SESSION_JWT_VALIDATION_SERVICE_TOKEN`    | CPM → Discovery | Service auth for validation calls                      |
-| `CAFE_SCAN_AUTHORIZATION_URL`                  | CPM → Discovery | Scan visibility checks (W2, W7, etc.)                  |
-| `CAFE_SCAN_AUTHORIZATION_SERVICE_TOKEN`        | CPM → Discovery | Service auth for scan authorization                    |
-| `CAFE_POLICY_REFERENCE_INTERNAL_SERVICE_TOKEN` | Discovery ↔ CPM | Scan delete policy reference check                     |
-
-
-Tokens must match across Discovery and CPM compose env. Mismatch symptoms: CPM `503` on explore, scan delete `503 POLICY_REFERENCE_CHECK_UNAVAILABLE`, or persistent `401`/`403` on CPM while Discovery works.
-
-**Admin** `curl` **diagnosis** uses a normal user JWT (sign-in) — same as the developer guide. Service tokens are for inter-service calls only.
-
-On **minikube**, sign up / sign in via the edge:
-
-```bash
-export EDGE_BASE=http://localhost:8080   # ingress port-forward required
-curl -sS -X POST "${EDGE_BASE}/api/auth/signup" \
-  -H "Content-Type: application/json" \
-  -d '{"email":"admin-test@example.com","password":"TestPass123!","confirm_password":"TestPass123!","turnstile_token":"dev-pass"}'
-```
-
-Browser: `http://localhost:8080/signup` / `http://localhost:8080/signin`.
+**Compose:** attach pgweb to the compose network and point at `postgres:5432`.
 
 ---
 
@@ -831,7 +708,7 @@ When replacing served catalogue files during development:
 1. **New provider manifest file** -- unique `provider_id`, `manifest_version`, `solution_profiles[]` with `resulting_posture`, `signature`, pinned refs, optional `suggested_user_constraints`. Add `provider_manifest_*.json` under `cafe-deploy/catalogs/cpm/files/`.
 2. **New or updated Crypto Policy file** -- unique `id`, `name`, `version`, `required_posture`, `allowed_providers` including the new `provider_id`. Add it in the same `files/` directory.
 3. **Pin the revision** -- write a new single line in `catalogs/cpm/REVISION`, set `CPM_CATALOGUE_REVISION` to that line (Compose env and Helm values), and update `catalogs/cpm/expected-ids.json`. For minikube, copy the same JSON bytes into cafe-expresso; do not edit a second copy by hand.
-4. **Recreate CPM** (see [fast iteration](#fast-iteration-edit-files-and-recreate)), then verify APIs with a user JWT:
+4. **Recreate CPM** (see [fast iteration](#fast-iteration-edit-files-and-recreate)), then verify APIs as a signed-in user:
   ```bash
    curl -fsS "${CPM_BASE}/api/cpm/v1/crypto-policies" \
      -H "Authorization: Bearer ${TOKEN}" \
@@ -926,7 +803,7 @@ Minimal workflow when supporting a user report. Full detail: [operations runbook
 ```bash
 export DISCOVERY_BASE='http://localhost:8080'
 export CPM_BASE='http://localhost:8082'
-# minikube edge alternative (ingress on :8080):
+# minikube edge alternative (:8080):
 # export EDGE_BASE='http://localhost:8080'
 # TOKEN via POST ${EDGE_BASE}/api/auth/signin ; Discovery calls via ${EDGE_BASE}/api/discovery/v1/...
 export SCAN_ID='<scan-uuid>'
@@ -985,7 +862,7 @@ Compare wallet `chain_ids` from Discovery detail with provider chain support fro
 
 | User report                                      | Check first                                                                                                | Admin action                                                                                                               |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| “Cannot signup / empty `users` table” (minikube) | Browser URL must be `http://localhost:8080` with ingress port-forward; Network tab `POST /api/auth/signup` | If **405**, user hit `cafe-frontend` alone — switch to ingress. Turnstile dummy token `XXXX.DUMMY.TOKEN.XXXX` is OK in dev |
+| “Cannot signup / empty `users` table” (minikube) | Browser URL must be `http://localhost:8080`; Network tab `POST /api/auth/signup` | If **405**, user hit `cafe-frontend` alone — use the edge address |
 | “No wallet scan on CPM page”                     | Discovery scans exist, scan `completed`                                                                    | W7 gate — newest scan must be completed; see functional specs                                                              |
 | “Policy greyed out / incompatible”               | Explore rejection code                                                                                     | Catalogue CP `allowed_providers` + provider chain/posture vs scan                                                          |
 | “Cannot delete scan”                             | `409 SCAN_REFERENCED_BY_POLICY`                                                                            | User must delete or rebind CPM policy first (W3/W4)                                                                        |
@@ -1002,10 +879,7 @@ Admins do **not** mutate user persisted policies through catalogue files. Catalo
 
 ## Secrets and compliance
 
-- **Compose:** env templates (`env/*.env.template`) document required secrets; local overrides use `*.local.env` (gitignored). Use cafe-deploy **pre-commit** hooks to reduce accidental secret commits.
-- **minikube:** `cafe-platform-secrets` via `kubectl` only — not in Git; AppProject (PR8) must not sync `kind: Secret`. See [cafe-expresso](https://github.com/create2-labs/cafe-expresso/blob/main/docs/secrets.md) `docs/secrets.md`.
-- Moralis and Etherscan keys, URLs, and the two Etherscan ceilings are injected only into the single `cafe-indexer-gateway` replica. `ETHERSCAN_API_KEY` stays empty. See [Indexer gateway](#indexer-gateway).
-- Service tokens (`CAFE_*_SERVICE_TOKEN`) are rotation-sensitive — update Discovery and CPM together (same values in Compose env or the K8s Secret).
+- Secret handling and security options are documented in [cafe-deploy](https://github.com/create2-labs/cafe-deploy) and [cafe-expresso](https://github.com/create2-labs/cafe-expresso).
 - Logs may contain `scan_id` and hashed wallet identifiers for CPM explore events; do not export raw wallet addresses to metrics.
 
 ---

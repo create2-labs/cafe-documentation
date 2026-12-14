@@ -4,9 +4,12 @@ This guide is the canonical integration reference for the CAFE API v1 rollout. I
 
 ## Document Versioning
 
+- v0.25.0
+  - Date: December 14th, 2026
+  - Comments: A wallet scan is one on-chain scan per address. The result carries `account_type` (`eoa`, `contract`, `blank`), the per-chain qualification, `unobserved_chain_ids`, `related_addresses`, `anomalies`, `observed_at`, and `enrichments`. `delegations` is gone: a delegation target is a related address. The history is an included, asynchronous enrichment that never changes the qualification. CPM refuses an address that is not an `eoa` (`ADDRESS_NOT_EOA`). The history enrichment service is the requester of the page subject.
 - v0.24.0
   - Date: November 26th, 2026
-  - Comments: The wallet scanner (image `oleglod/cafe-scanner-onchain`) no longer reads history or recovers public keys; `cmd/cli/publickey` is gone and nothing publishes the page subject today. Local-run guidance no longer names provider secrets.
+  - Comments: The wallet scanner (image `oleglod/cafe-scanner-onchain`) no longer reads history or recovers public keys; `cmd/cli/publickey` is gone and nothing publishes the page subject today.
 - v0.23.0
   - Date: October 12th, 2026
   - Comments: Wallet history pages are requested on `cafe.indexer.gateway.transactions.page.v1`. `GET /discovery/v1/onchainscanner` returns only `scanner_available`. Edge readiness is `GET /api/indexer-gateway/health`. There is no `GET /provider`. See [ADR_20261007](https://github.com/create2-labs/cafe-adr/blob/main/ADR_20261007_onchain_indexer_service.md).
@@ -34,12 +37,9 @@ This guide is the canonical integration reference for the CAFE API v1 rollout. I
 - v0.15.0
   - Date: August 18th, 2026
   - Comments: Align with ADR Capability Providers (2026-08): explore `selection_request` uses `key_rotation_model` (`none` | `per_userop`) instead of `key_rotation_required` bool; `target_posture` is the stable v0.1 wire alias for required posture; explore response carries `required_posture`, `resulting_posture`, `solution_profile_ref`, `maturity`, `claim_status`, soft findings — no `graphEdges` / `nodeInstances`; persist payload is `cafe.crypto_policy.v0.2` with `accepted_provider_snapshot`. See [ADR_20260803_cp_provider_abstraction](https://github.com/create2-labs/cafe-adr/blob/main/ADR_20260803_cp_provider_abstraction.md).
-- v0.14.0
-  - Date: August 9th, 2026
-  - Comments: Note **Cloudflare Tunnel** public base (`https://cafe.create2-labs.fr`) for home Compose prod-tunnel; same `/api/`* path contract as classic edge.
 - v0.13.0
   - Date: July 21st, 2026
-  - Comments: Document dual local deployments — **cafe-deploy** (Docker Compose) and **cafe-expresso** (minikube); edge UI/API via `http://localhost:8080` on minikube; signup/signin through ingress (not frontend-only port-forward).
+  - Comments: Document dual local deployments — **cafe-deploy** (Docker Compose) and **cafe-expresso** (minikube).
 - v0.12.0
   - Date: June 21st, 2026
   - Comments: Align CPM persist table with CP-PERSIST V1 (`wallet-challenges`, `drafts/{id}/persist`); reference CPM UI user stories **US1–US21** / `[CPM-specs-ui.md](https://github.com/create2-labs/cafe-frontend/blob/main/CPM-specs-ui.md)`.
@@ -71,9 +71,8 @@ CAFE currently supports **two parallel local deployments**. Both stay documented
 
 | Deployment                      | Repository                                                       | Edge (browser UI + `/api`)                                                         | Notes                                                                                                                                |
 | ------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **Docker Compose**              | `[cafe-deploy](https://github.com/create2-labs/cafe-deploy)`     | `https://localhost` (NGINX) or `http://localhost`                                  | Classic VM/dev stack; env files + `docker compose`                                                                                   |
-| **Compose + Cloudflare Tunnel** | `[cafe-deploy](https://github.com/create2-labs/cafe-deploy)`     | `https://cafe.create2-labs.fr` (TLS at Cloudflare; origin `http://127.0.0.1:8080`) | Home hosting; `docker-compose.prod-tunnel.yml` — see [admin guide](./04-cafe-admin-guide.md#cloudflare-tunnel-home-hosting)          |
-| **minikube (P0)**               | `[cafe-expresso](https://github.com/create2-labs/cafe-expresso)` | `http://localhost:8080` via ingress-nginx port-forward                             | Helm chart `cafe-platform`; kubectl/Helm ops in `[docs/k8s.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md)` |
+| **Docker Compose**              | `[cafe-deploy](https://github.com/create2-labs/cafe-deploy)`     | `http://localhost`                                  | Classic VM/dev stack; env files + `docker compose`                                                                                   |
+| **minikube (P0)**               | `[cafe-expresso](https://github.com/create2-labs/cafe-expresso)` | `http://localhost:8080`                             | Helm chart `cafe-platform`; kubectl/Helm ops in `[docs/k8s.md](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md)` |
 
 
 Architecture / backlog: [ADR GitOps](https://github.com/create2-labs/cafe-deploy/blob/main/ADR/ADR_20260708_gitops.md). Operator kubectl cheat-sheet: [cafe-expresso](https://github.com/create2-labs/cafe-expresso/blob/main/docs/k8s.md) `docs/k8s.md`. Admin day-2: [04-cafe-admin-guide.md](./04-cafe-admin-guide.md).
@@ -131,46 +130,9 @@ The inspect line must show `/tmp/scanner-wallet-localtests.yaml -> /app/config.y
 
 From `cafe-deploy`, `./scripts/test-cafe-tests-wallet-scan-smoke.sh` checks that Anvil is still the cafe-tests fixture and that this mount names only that chain, then scans the four manifest wallets through Discovery.
 
-### minikube — necessary and sufficient edge access
+### minikube
 
-On Mac + docker driver, do **not** rely on `minikube ip`. Forward the **ingress controller** (not `svc/cafe-frontend` alone — that nginx is SPA-only and returns **405** on `POST /api/...`):
-
-```bash
-export NS=cafe-platform
-minikube addons enable ingress   # once
-kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8080:80
-```
-
-Then:
-
-
-| Use                       | URL                                                                                |
-| ------------------------- | ---------------------------------------------------------------------------------- |
-| Signup / Signin (browser) | `http://localhost:8080/signup` / `http://localhost:8080/signin`                    |
-| SPA home                  | `http://localhost:8080/`                                                           |
-| Edge API (Discovery)      | `http://localhost:8080/api/...` (e.g. `/api/auth/signup`, `/api/discovery/v1/...`) |
-| Edge API (CPM)            | `http://localhost:8080/api/cpm/v1/...`                                             |
-
-
-HTTPS on minikube P0 is **not** configured (TLS/cert-manager → staging). Use **HTTP** on `:8080`.
-
-### minikube — deploy + secrets (from `k8s.md`)
-
-```bash
-cd cafe-expresso
-export NS=cafe-platform
-minikube start --memory=8192 --cpus=4 --driver=docker   # prefer --cni=calico for NetworkPolicies (PR6+)
-kubectl cluster-info
-
-helm upgrade --install cafe-platform charts/cafe-platform \
-  --namespace "$NS" --create-namespace \
-  -f charts/cafe-platform/values.yaml \
-  -f charts/cafe-platform/values-minikube.yaml
-
-# Create the platform secret as described in cafe-expresso docs/k8s.md
-
-./scripts/smoke/smoke-minikube.sh   # optional full smoke
-```
+Access, deployment commands, and security options of the minikube deployment are documented in [cafe-expresso](https://github.com/create2-labs/cafe-expresso) (`docs/k8s.md`).
 
 ## Base URLs
 
@@ -180,8 +142,8 @@ Use one of these bases depending on where the caller runs.
 | Context                                                               | Discovery base              | CPM base                | Notes                                                                                                                                                                     |
 | --------------------------------------------------------------------- | --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Direct local services (Compose ports or kubectl port-forward to pods) | `http://localhost:8080`     | `http://localhost:8082` | Backend paths exactly as registered by each service (`/auth/...`, `/discovery/v1/...`, `/api/cpm/v1/...` on CPM).                                                         |
-| **Edge — cafe-deploy NGINX**                                          | `https://<host>/api`        | `https://<host>`        | Discovery `/api/discovery/v1/...`; CPM `/api/cpm/v1/...`. Local often `https://localhost`. Home tunnel: same paths on `https://cafe.create2-labs.fr` (TLS at Cloudflare). |
-| **Edge — cafe-expresso minikube**                                     | `http://localhost:8080/api` | `http://localhost:8080` | After ingress port-forward `8080:80`. **Signup/signin UI:** `http://localhost:8080`. No TLS on P0.                                                                        |
+| **Edge — cafe-deploy**                                                | `https://<host>/api`        | `https://<host>`        | Discovery `/api/discovery/v1/...`; CPM `/api/cpm/v1/...`. |
+| **Edge — cafe-expresso minikube**                                     | `http://localhost:8080/api` | `http://localhost:8080` | **Signup/signin UI:** `http://localhost:8080`. |
 
 
 Examples below use:
@@ -191,27 +153,21 @@ Examples below use:
 export DISCOVERY_BASE="http://localhost:8080"
 export CPM_BASE="http://localhost:8082"
 
-# Edge — Compose NGINX (HTTPS, may need -k)
-export EDGE_API_BASE="https://localhost/api"
-export EDGE_BASE="https://localhost"
-
-# Edge — minikube (HTTP via ingress port-forward) — preferred for browser + /api on K8s
+# Edge — minikube
 export EDGE_BASE="http://localhost:8080"
 export EDGE_API_BASE="http://localhost:8080/api"
 ```
-
-For development HTTPS with a self-signed or private CA on **Compose**, add `-k` to `curl` only in local/dev contexts. On **minikube P0**, prefer plain HTTP on `:8080`.
 
 ## Authentication
 
 Most Discovery and CPM business endpoints require a Discovery-issued session token.
 
-**Browser (minikube):** open `http://localhost:8080/signup` or `http://localhost:8080/signin` (ingress port-forward must be running).
+**Browser (minikube):** open `http://localhost:8080/signup` or `http://localhost:8080/signin` .
 
 **curl — direct Discovery** (Compose or port-forward to `cafe-discovery-backend`):
 
 ```bash
-JWT=$(curl -s -X POST "${DISCOVERY_BASE}/auth/signin" \
+TOKEN=$(curl -s -X POST "${DISCOVERY_BASE}/auth/signin" \
   -H "Content-Type: application/json" \
   -d '{
     "email": "user@example.com",
@@ -224,7 +180,7 @@ JWT=$(curl -s -X POST "${DISCOVERY_BASE}/auth/signin" \
 
 ```bash
 export EDGE_BASE="http://localhost:8080"
-JWT=$(curl -s -X POST "${EDGE_BASE}/api/auth/signin" \
+TOKEN=$(curl -s -X POST "${EDGE_BASE}/api/auth/signin" \
   -H "Content-Type: application/json" \
   -d '{
     "email": "user@example.com",
@@ -242,8 +198,6 @@ curl -s -X POST "${EDGE_BASE}/api/auth/signup" \
     "turnstile_token": "dev-pass"
   }' | jq .
 ```
-
-The token is an opaque Bearer value for callers. The frontend and CPM both reuse the Discovery session token; CPM does not issue a separate user JWT.
 
 ## Public API Surface
 
@@ -271,12 +225,12 @@ Technical endpoints such as `GET /health`, `GET /metrics`, and internal `/intern
 
 ### On-chain history and indexer readiness
 
-`cafe-indexer-gateway` is the only caller of Moralis or Etherscan. It serves one page at a time over NATS. The wallet scanner no longer reads history (the history phase and the public-key recovery were removed), so no process publishes the page subject today. One provider is selected. That name is not a field of the page contract, of `GET /discovery/v1/onchainscanner`, or of any screen.
+`cafe-indexer-gateway` is the only caller of Moralis or Etherscan. It serves one page at a time over NATS. The history enrichment service (`cafe-scanner-enrichment`, family `history`) is its requester; the wallet scanner does not read history. One provider is selected. That name is not a field of the page contract, of `GET /discovery/v1/onchainscanner`, or of any screen.
 
 | Concern | Contract |
 | --- | --- |
 | Subject | `cafe.indexer.gateway.transactions.page.v1` |
-| Request publisher | None today. A requester publishes and does not subscribe to this subject. |
+| Request publisher | The history enrichment service. A requester publishes and does not subscribe to this subject. |
 | Subscriber | Gateway, queue group `cafe-indexer-gateway`. It does not publish a request. |
 | Reply | The request reply inbox. It must be non-empty. The gateway publishes only there. |
 | Missing inbox | Rejected before decode and before any provider call. No publication and no error envelope. |
@@ -328,7 +282,7 @@ Version strings come from the image build (`APP_VERSION` / Git tag). They are **
 | Wallet challenge (EOA persist prep) | `POST /api/cpm/v1/wallet-challenges`                  | Bearer; W2; computes `payload_sha256`; stores nothing                 | **Product**                  |
 | Persist policy (EOA — normative)    | `POST /api/cpm/v1/policies`                           | Bearer + signed body (`payload` + `signed_message` + `signature`); W2 | **Product**                  |
 | List / read policies                | `GET /api/cpm/v1/policies`                            | Bearer; exposes `payload_sha256`                                      | **Product**                  |
-| Delete policy (NB1)                 | `DELETE /api/cpm/v1/policies?id=...`                  | Bearer (JWT only)                                                     | **Product**                  |
+| Delete policy (NB1)                 | `DELETE /api/cpm/v1/policies?id=...`                  | Bearer                                                     | **Product**                  |
 | Async policy assessment request     | `POST /api/cpm/v1/policies/assessment/request`        | Bearer                                                                | **Product**                  |
 | Health                              | `GET /healthz` direct, `GET /api/cpm/healthz` at edge | Public                                                                | Ops                          |
 | Deployed version                    | `GET /version` direct, `GET /api/cpm/version` at edge | Public                                                                | Ops / UI status              |
@@ -361,11 +315,30 @@ Normative boundary: [ADR_20260918](https://github.com/create2-labs/cafe-adr/blob
 
 Wallet classification is performed independently for each configured chain. EIP-7702 designator parsing must be gated by explicit chain capability; the byte pattern alone must not enable the protocol interpretation. Unknown or missing capability is fail-closed.
 
-The normative algorithm, current CAFE chain inventory, test cases, and official activation sources are maintained in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md). Integrations must treat `delegated_address` as an unqualified target address and must not derive smart-account or ERC-4337 status from it.
+The normative algorithm, current CAFE chain inventory, test cases, and official activation sources are maintained in [Wallet scanner — EIP-7702 chain activation](./docs/wallet-scanner-eip7702-chain-support.md). Integrations must treat a related address as an unqualified target address and must not derive smart-account or ERC-4337 status from it.
 
-`WalletScanResult.delegations` is always present. Each item has `chain_id` and `delegated_address`. The address is the delegation target on that chain. A network that supports EIP-7702 does not by itself put an entry in the array.
+A delegation target is reported in `related_addresses` with the role `delegation_target`. It is never qualified or scanned. A network that supports EIP-7702 does not by itself put an entry in the array.
 
 To exercise that scanner against the host Anvil chain while Compose is already up, remount `cafe-scanner-wallet` only. See [Point the wallet scanner at cafe-tests](#compose--point-the-wallet-scanner-at-cafe-tests).
+
+### Wallet scan result and enrichments
+
+The scan kind keeps the inherited name `wallet` (route `/wallets/scans`, schema `WalletScanResult`); it scans any address. `result` of the scan detail carries:
+
+| Field | Meaning |
+| --- | --- |
+| `account_type` | `eoa`, `contract`, or `blank`. Absent for a failed scan. |
+| `chain_ids`, `chains` | The observed chains. Each `chains` item has `chain_id`, `qualification` (`eoa`, `contract`, `not_deployed`, `blank`), `nonce`, and, on an `eoa` chain, `key_exposed`. |
+| `unobserved_chain_ids` | Requested chains that were not observed. They carry no qualification. |
+| `related_addresses` | Related addresses, such as the EIP-7702 delegation target (`delegation_target`). Never qualified or scanned. |
+| `anomalies` | `contract_with_eoa_activity` |
+| `observed_at` | When the qualification was observed. A later deployment appears only in a new scan. |
+| `enrichments` | Enrichments in creation order: `enrichment_id`, `family`, `status` (`PENDING`, `RUNNING`, `DONE`, `ERROR`), `chains`, `error`. Detail only; never on a list item. |
+| `public_key`, `transaction_hash`, `exposed_network`, `public_key_recovery` | Set by the history enrichment; empty until it is done. `public_key_recovery` is `not_required`, `recovered`, or `unresolved`. |
+
+A scan has a result or fails; it is never partial. Contract code on one observed chain makes the address a `contract`. The history is an enrichment of an `eoa` scan, included at no extra credit. Its per-chain `outcome` is `pending`, `observed`, `not_observed`, or `error`; `not_observed` means the source found no transaction, not that the address never transacted. An open enrichment older than 15 minutes becomes `ERROR` (`timeout`). An enrichment never changes `account_type` or the qualification. Clients poll the scan detail while the enrichment is open.
+
+`GET .../wallets/scans/{scan_id}/cbom` answers `404` unless `account_type` is `eoa`. CPM accepts only an `eoa` scan: another one is refused with `422` `ADDRESS_NOT_EOA`. Ordered enrichment families and the `deployer` family are not available.
 
 ### Queue a scan
 
@@ -373,14 +346,14 @@ To exercise that scanner against the host Anvil chain while Compose is already u
 
 ```bash
 curl -X POST "${DISCOVERY_BASE}/discovery/v1/scan" \
-  -H "Authorization: Bearer ${JWT}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"address":"0x742d35Cc6634C0532925a3b844Bc454e4438f44e"}' | jq .
 ```
 
 ```bash
 curl -X POST "${DISCOVERY_BASE}/discovery/v1/scan" \
-  -H "Authorization: Bearer ${JWT}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"url":"https://www.github.com"}' | jq .
 ```
@@ -404,21 +377,21 @@ Wallet lists use `items`, `total`, `limit`, and `offset`. Filter with `chain_id`
 
 ```bash
 curl "${DISCOVERY_BASE}/discovery/v1/wallets/scans?limit=10&offset=0" \
-  -H "Authorization: Bearer ${JWT}" | jq .
+  -H "Authorization: Bearer ${TOKEN}" | jq .
 ```
 
 TLS owner lists do not accept wallet-specific filters such as `address` or `chain_id`.
 
 ```bash
 curl "${DISCOVERY_BASE}/discovery/v1/tls/scans?limit=10&offset=0" \
-  -H "Authorization: Bearer ${JWT}" | jq .
+  -H "Authorization: Bearer ${TOKEN}" | jq .
 ```
 
 Default TLS scans are exposed through a separate catalog endpoint:
 
 ```bash
 curl "${DISCOVERY_BASE}/discovery/v1/tls/scans/defaults" \
-  -H "Authorization: Bearer ${JWT}" | jq .
+  -H "Authorization: Bearer ${TOKEN}" | jq .
 ```
 
 
@@ -429,10 +402,10 @@ Load full renderable details through the v1 detail endpoints using `scan_id`.
 
 ```bash
 curl "${DISCOVERY_BASE}/discovery/v1/wallets/scans/${SCAN_ID}" \
-  -H "Authorization: Bearer ${JWT}" | jq .result
+  -H "Authorization: Bearer ${TOKEN}" | jq .result
 
 curl "${DISCOVERY_BASE}/discovery/v1/tls/scans/${SCAN_ID}" \
-  -H "Authorization: Bearer ${JWT}" | jq .result
+  -H "Authorization: Bearer ${TOKEN}" | jq .result
 ```
 
 The `result` object is the supported UI and integration payload for wallet and TLS detail. Wallet CBOM is available on demand via `GET /discovery/v1/wallets/scans/{scan_id}/cbom` when needed. The route serves a completed `eoa` scan only and answers `404` for a `contract` or `blank` address; the frontend does not offer *View CBOM* for those and shows "CBOM is not available for this scan." when the route answers `404`.
@@ -493,7 +466,7 @@ Required posture comes from the catalogue Crypto Policy (`required_posture`). `k
 
 ```bash
 curl -X POST "${CPM_BASE}/api/cpm/v1/policies/decisions/explore" \
-  -H "Authorization: Bearer ${JWT}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "scan_id": "550e8400-e29b-41d4-a716-446655440000",
@@ -562,9 +535,9 @@ Production UI and integrators load wallet scan **detail** from `GET /discovery/v
 
 ```bash
 DETAIL=$(curl -s "${DISCOVERY_BASE}/discovery/v1/wallets/scans/${SCAN_ID}" \
-  -H "Authorization: Bearer ${JWT}")
+  -H "Authorization: Bearer ${TOKEN}")
 curl -X POST "${CPM_BASE}/api/cpm/v1/policies/decisions/explore" \
-  -H "Authorization: Bearer ${JWT}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d "$(jq -n \
     --arg sid "${SCAN_ID}" \
@@ -653,7 +626,7 @@ This endpoint is wallet-scan only. TLS scan IDs are not eligible for CPM migrati
 
 ```bash
 curl -X POST "${CPM_BASE}/api/cpm/v1/policies/assessment/request" \
-  -H "Authorization: Bearer ${JWT}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "scan_id": "550e8400-e29b-41d4-a716-446655440000",
