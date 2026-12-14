@@ -435,7 +435,7 @@ curl "${DISCOVERY_BASE}/discovery/v1/tls/scans/${SCAN_ID}" \
   -H "Authorization: Bearer ${JWT}" | jq .result
 ```
 
-The `result` object is the supported UI and integration payload for wallet and TLS detail. Wallet CBOM is available on demand via `GET /discovery/v1/wallets/scans/{scan_id}/cbom` when needed.
+The `result` object is the supported UI and integration payload for wallet and TLS detail. Wallet CBOM is available on demand via `GET /discovery/v1/wallets/scans/{scan_id}/cbom` when needed. The route serves a completed `eoa` scan only and answers `404` for a `contract` or `blank` address; the frontend does not offer *View CBOM* for those and shows "CBOM is not available for this scan." when the route answers `404`.
 
 ### Delete scan
 
